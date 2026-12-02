@@ -2,6 +2,8 @@
 
 Zero-dependency Node.js (`>= 18`) MCP client for **NanoVec Code Cloud** — give **Antigravity, Claude Code, Codex, OpenCode, Cursor, and Windsurf** 1-call pre-edit impact analysis (`code_impact`), call graphs (`call_graph`), and bilingual JP/EN code search (`code_search`) without Docker, GPU, or 400 MB model downloads.
 
+![NanoVec MCP vs git grep 15-second comparison demo](https://raw.githubusercontent.com/warifudev/nanovec-code-mcp/main/docs/nanovec-vs-grep-demo.gif)
+
 - **Try in 1 command — no signup or API key required (100 free calls/month guest trial)**:
   ```bash
   npx -y nanovec-mcp@latest setup
