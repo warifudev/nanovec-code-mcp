@@ -337,7 +337,7 @@ test("MCP stdio client defaults to core (4 tools), supports 410 resync, local to
 
     await waitForCount(5);
 
-    assert.equal(responses[0].result.serverInfo.version, "0.9.1");
+    assert.equal(responses[0].result.serverInfo.version, "0.9.2");
     assert.equal(responses[1].result.tools.length, 4);
 
     const searchPayload = JSON.parse(responses[2].result.content[0].text);
@@ -368,6 +368,58 @@ test("MCP stdio client defaults to core (4 tools), supports 410 resync, local to
     assert.ok(statsOut.includes("42,000 tok"));
   } finally {
     mockServer.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("setup wizard configures keyless guest MCP + rules idempotently and preserves existing servers", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nanovec_setup_test_"));
+  try {
+    // Existing .mcp.json with another server must be preserved
+    fs.writeFileSync(
+      path.join(tmp, ".mcp.json"),
+      JSON.stringify({ mcpServers: { other: { command: "echo", args: ["ok"] } } }, null, 2) + "\n"
+    );
+
+    // 1. Dry-run writes nothing
+    const { stdout: dryOut } = await execFileAsync(
+      process.execPath,
+      [BIN_PATH, "setup", "--root", tmp, "--dry-run", "--json"],
+      { encoding: "utf8" }
+    );
+    const dryJson = JSON.parse(dryOut);
+    assert.equal(dryJson.mode, "guest_trial");
+    assert.equal(dryJson.configs[0].status, "would_update");
+    assert.ok(!fs.existsSync(path.join(tmp, "AGENTS.md")));
+
+    // 2. Real run (keyless guest mode)
+    const { stdout: runOut } = await execFileAsync(
+      process.execPath,
+      [BIN_PATH, "setup", "--root", tmp, "--json"],
+      { encoding: "utf8" }
+    );
+    const runJson = JSON.parse(runOut);
+    assert.equal(runJson.mode, "guest_trial");
+    assert.equal(runJson.configs[0].status, "updated");
+
+    const mcpDoc = JSON.parse(fs.readFileSync(path.join(tmp, ".mcp.json"), "utf8"));
+    assert.deepEqual(mcpDoc.mcpServers.other, { command: "echo", args: ["ok"] });
+    assert.equal(mcpDoc.mcpServers["nanovec-code"].command, "npx");
+    assert.equal(mcpDoc.mcpServers["nanovec-code"].env, undefined);
+    assert.ok(fs.readFileSync(path.join(tmp, "AGENTS.md"), "utf8").includes("nanovec-code:start"));
+
+    // 3. Re-run with --key upgrades config cleanly and stays idempotent on rules
+    const { stdout: keyOut } = await execFileAsync(
+      process.execPath,
+      [BIN_PATH, "setup", "--root", tmp, "--key", "nv_live_demo123", "--json"],
+      { encoding: "utf8" }
+    );
+    const keyJson = JSON.parse(keyOut);
+    assert.equal(keyJson.mode, "api_key");
+    const mcpDoc2 = JSON.parse(fs.readFileSync(path.join(tmp, ".mcp.json"), "utf8"));
+    assert.equal(mcpDoc2.mcpServers["nanovec-code"].env.NANOVEC_API_KEY, "nv_live_demo123");
+    assert.equal(keyJson.rules[0].status, "unchanged");
+  } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

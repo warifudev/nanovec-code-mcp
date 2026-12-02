@@ -1,12 +1,16 @@
-# `nanovec-mcp` (v0.9.1)
+# `nanovec-mcp` (v0.9.2)
 
 Zero-dependency Node.js (`>= 18`) MCP client for **NanoVec Code Cloud** — give **Antigravity, Claude Code, Codex, OpenCode, Cursor, and Windsurf** 1-call pre-edit impact analysis (`code_impact`), call graphs (`call_graph`), and bilingual JP/EN code search (`code_search`) without Docker, GPU, or 400 MB model downloads.
 
+- **Try in 1 command — no signup or API key required (100 free calls/month guest trial)**:
+  ```bash
+  npx -y nanovec-mcp@latest setup
+  ```
+  Automatically adds the ultra-lean 4-tool MCP config (`.mcp.json` / `.cursor/mcp.json` / `opencode.json` / `.codex/config.toml`) and appends concise agent rules (`AGENTS.md` / `CLAUDE.md`) without touching your existing servers.
 - **Pre-edit impact & call graph in 1 call**: Trace callers, implementations, and affected tests before editing shared code — things `grep` cannot do accurately.
-- **Ultra-lean `core` profile by default (4 tools)**: `code_impact`, `call_graph`, `code_search`, and local `code_read_range` — cutting per-turn MCP tool schema overhead by ~75% vs 16-tool profiles while letting native `grep` handle simple 1-word literals. Pass `--profile full` whenever you want all 16 tools.
+- **Ultra-lean `core` profile by default (4 tools, 359 tok)**: `code_impact`, `call_graph`, `code_search`, and local `code_read_range` — cutting per-turn MCP tool schema overhead by ~75% vs 16-tool profiles while letting native `grep` handle simple 1-word literals. Pass `--profile full` whenever you want all 16 tools.
 - **Verify before syncing (`--dry-run`)**: Audit every file that would be synced and every secret blocked locally with 0 network calls.
-- **Auto-configure agent rules (`init-rules`)**: Safely appends concise usage rules to `AGENTS.md`, `CLAUDE.md`, or `.cursor/rules/nanovec.mdc` so your AI agent actually uses NanoVec instead of falling back to full-file reads.
-- **Free Beta Key (3,000 calls/mo, no credit card)**: https://nanovec.tail9c27a8.ts.net/
+- **Unlock 3,000 FREE calls/month (1-click GitHub/Google, no card)**: https://nanovec.tail9c27a8.ts.net/#pricing → then run `npx -y nanovec-mcp@latest setup --key nv_live_...`.
 
 ---
 
@@ -22,9 +26,21 @@ Zero-dependency Node.js (`>= 18`) MCP client for **NanoVec Code Cloud** — give
 
 ---
 
-## Quick Setup (2 Steps)
+## Quick Setup (1 Command — No API Key Needed to Try!)
 
-### Step 1: Audit locally (optional) & Connect MCP
+Run inside your repository (preview first with `--dry-run`):
+
+```bash
+npx -y nanovec-mcp@latest setup
+```
+
+This configures the 4-tool MCP server in **100 calls/month keyless guest mode** and appends concise agent rules to `AGENTS.md` / `CLAUDE.md`. When ready for **3,000 FREE calls/month**, grab a free key at **https://nanovec.tail9c27a8.ts.net/#pricing** and run:
+
+```bash
+npx -y nanovec-mcp@latest setup --key nv_live_YOUR_API_KEY
+```
+
+### Optional: Audit Locally or Configure Manually
 
 Inspect exactly what will be synced before connecting (0 network calls):
 
@@ -32,7 +48,7 @@ Inspect exactly what will be synced before connecting (0 network calls):
 npx -y nanovec-mcp@latest --dry-run --root .
 ```
 
-Grab a free API key (`nv_live_...`) at **https://nanovec.tail9c27a8.ts.net/**, then add to your client:
+Manual config snippets (omit `env` to use the 100 calls/month keyless guest trial):
 
 **Antigravity / Cursor (`mcp_config.json`)**:
 ```json

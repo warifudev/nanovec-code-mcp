@@ -9,12 +9,15 @@ Use this workflow whenever the `nanovec-code` MCP server (`nanovec-mcp`) is conn
 
 ## Prerequisites
 
-1. Optionally preview what files would be synced locally (0 network calls):
+1. Run 1-command setup inside your repo (works immediately with **100 free calls/month guest trial**, no signup required; preview with `--dry-run`):
+   ```bash
+   npx -y nanovec-mcp@latest setup
+   ```
+2. Optionally inspect every file that would be synced locally (0 network calls):
    ```bash
    npx -y nanovec-mcp@latest --dry-run --root .
    ```
-2. Get a free NanoVec Cloud API key (`3,000` calls/mo, no credit card required) at **https://nanovec.tail9c27a8.ts.net/**.
-3. Register `nanovec-mcp` (defaults to ultra-lean `--profile core` 4 tools; pass `--profile full` for all 16) and run `npx -y nanovec-mcp@latest init-rules` in your repo.
+3. When ready to expand from 100 to **3,000 FREE calls/month** (1-click GitHub/Google, no card), grab a key at **https://nanovec.tail9c27a8.ts.net/#pricing** and run `npx -y nanovec-mcp@latest setup --key nv_live_...`.
 
 ## Recommended Workflow
 

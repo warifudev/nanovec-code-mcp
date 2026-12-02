@@ -3,6 +3,7 @@ import { CloudClient, DEFAULT_API_URL } from "../src/cloud_client.mjs";
 import { CLIENT_VERSION, McpSession, normalizeProfile, serveStdio } from "../src/mcp_stdio.mjs";
 import { initAgentRules } from "../src/rules_init.mjs";
 import { scanWorkspace } from "../src/scanner.mjs";
+import { runSetupWizard } from "../src/setup_wizard.mjs";
 
 function printHelp() {
   process.stdout.write(
@@ -10,6 +11,7 @@ function printHelp() {
       `nanovec-mcp v${CLIENT_VERSION} — Zero-dependency MCP client for NanoVec Code Cloud`,
       "",
       "Usage:",
+      "  nanovec-mcp setup [--root DIR] [--client auto|claude|cursor|opencode|codex|antigravity] [--key KEY] [--dry-run]",
       "  nanovec-mcp [--root DIR] [--profile core|full] [--api-url URL] [--api-key KEY]",
       "  nanovec-mcp --dry-run [--root DIR] [--json]",
       "  nanovec-mcp init-rules [--root DIR] [--target auto|agents|claude|cursor|all] [--dry-run]",
@@ -17,12 +19,13 @@ function printHelp() {
       "",
       "Options:",
       "  --root DIR        Workspace root directory (default: current directory or NANOVEC_ROOT)",
+      "  --client NAME     For setup: auto (default), claude, cursor, opencode, codex, or antigravity",
       "  --profile NAME    Tool schema profile: core (4 tools, default) or full (16 tools)",
-      "  --dry-run         Inspect files that would be synced and secrets blocked (0 network calls)",
+      "  --dry-run         Preview actions/files with 0 writes and 0 network calls",
       "  --target TARGET   For init-rules: auto (default), agents, claude, cursor, or all",
       "  --api-url URL     Cloud endpoint URL (default: NANOVEC_API_URL or built-in endpoint)",
-      "  --api-key KEY     NanoVec API key (default: NANOVEC_API_KEY)",
-      "  --json            Output JSON for --dry-run or stats",
+      "  --api-key, --key  NanoVec API key (optional: omit for 100 calls/mo keyless guest trial)",
+      "  --json            Output JSON for setup, --dry-run, or stats",
       "  -v, --version     Show client version",
       "  -h, --help        Show this help",
       "",
@@ -34,7 +37,7 @@ function printHelp() {
 function parseArgs(argv) {
   let command = "serve";
   let startIdx = 0;
-  if (argv[0] === "init-rules" || argv[0] === "stats") {
+  if (argv[0] === "setup" || argv[0] === "init-rules" || argv[0] === "stats") {
     command = argv[0];
     startIdx = 1;
   }
@@ -43,6 +46,7 @@ function parseArgs(argv) {
   let apiUrl = process.env.NANOVEC_API_URL || DEFAULT_API_URL;
   let apiKey = process.env.NANOVEC_API_KEY || "";
   let profile = process.env.NANOVEC_PROFILE || "core";
+  let client = "auto";
   let dryRun = false;
   let jsonOut = false;
   let target = "auto";
@@ -55,10 +59,12 @@ function parseArgs(argv) {
       root = argv[++i];
     } else if (a === "--api-url" && argv[i + 1]) {
       apiUrl = argv[++i];
-    } else if (a === "--api-key" && argv[i + 1]) {
+    } else if ((a === "--api-key" || a === "--key") && argv[i + 1]) {
       apiKey = argv[++i];
     } else if (a === "--profile" && argv[i + 1]) {
       profile = argv[++i];
+    } else if (a === "--client" && argv[i + 1]) {
+      client = argv[++i];
     } else if (a === "--target" && argv[i + 1]) {
       target = argv[++i];
     } else if (a === "--dry-run") {
@@ -78,6 +84,7 @@ function parseArgs(argv) {
     apiUrl,
     apiKey,
     profile: normalizeProfile(profile),
+    client,
     dryRun,
     jsonOut,
     target,
@@ -104,6 +111,45 @@ if (opts.showVersion) {
   process.exit(0);
 }
 
+if (opts.command === "setup") {
+  const res = runSetupWizard(opts.root, {
+    client: opts.client,
+    apiKey: opts.apiKey,
+    profile: opts.profile,
+    dryRun: opts.dryRun,
+  });
+  if (opts.jsonOut) {
+    process.stdout.write(JSON.stringify(res, null, 2) + "\n");
+  } else {
+    process.stdout.write(
+      `[nanovec-mcp v${CLIENT_VERSION}] setup (root=${res.root}, client=${res.client}, profile=${res.profile}${res.dryRun ? ", dry-run" : ""})\n`
+    );
+    process.stdout.write(
+      `  Mode : ${res.mode === "api_key" ? "API Key configured" : "Keyless Guest Trial (100 free calls/month, no signup required)"}\n`
+    );
+    process.stdout.write("  MCP Config:\n");
+    for (const c of res.configs) {
+      process.stdout.write(`    - ${c.path}: ${c.status}${c.error ? ` (${c.error})` : ""}\n`);
+    }
+    process.stdout.write("  Agent Rules:\n");
+    for (const r of res.rules) {
+      process.stdout.write(`    - ${r.path}: ${r.status}\n`);
+    }
+    if (!res.dryRun) {
+      process.stdout.write(
+        [
+          "",
+          "Done! Reload your AI coding client (Claude Code / Cursor / Antigravity / Codex / OpenCode).",
+          res.mode === "guest_trial"
+            ? `Enjoy 100 free calls/month immediately. When ready for 3,000 FREE calls/month (1-click GitHub/Google): ${opts.apiUrl}/#pricing`
+            : `Check your saved tokens anytime: npx -y nanovec-mcp@latest stats`,
+        ].join("\n") + "\n"
+      );
+    }
+  }
+  process.exit(0);
+}
+
 if (opts.command === "init-rules") {
   const res = initAgentRules(opts.root, { target: opts.target, dryRun: opts.dryRun });
   if (opts.jsonOut) {
@@ -125,29 +171,28 @@ if (opts.command === "init-rules") {
 }
 
 if (opts.command === "stats") {
-  if (!opts.apiKey) {
-    process.stderr.write("Error: NANOVEC_API_KEY (or --api-key) is required for 'stats'.\n");
-    process.exit(1);
-  }
   const client = new CloudClient({ apiUrl: opts.apiUrl, apiKey: opts.apiKey });
   try {
     const usage = await client.getUsage();
     const saved = Number(usage.total_saved_tokens || 0);
     const estUsd = ((saved / 1_000_000) * 3.0).toFixed(2);
+    const planUpper = String(usage.plan || "guest").toUpperCase();
     if (opts.jsonOut) {
       process.stdout.write(JSON.stringify({ ...usage, estimated_usd_saved: Number(estUsd) }, null, 2) + "\n");
     } else {
       const used = Number(usage.used_calls || 0).toLocaleString();
       const quota = Number(usage.monthly_quota || 0).toLocaleString();
-      process.stdout.write(
-        [
-          `NanoVec Cloud Stats (${usage.key_prefix || "nv_live_..."} | plan: ${String(usage.plan || "free").toUpperCase()})`,
-          `  Monthly calls : ${used} / ${quota}`,
-          `  Total calls   : ${Number(usage.total_calls || 0).toLocaleString()}`,
-          `  Tokens saved  : ${saved.toLocaleString()} tok (~$${estUsd} est. at $3/1M tok)`,
-          `  Max repo size : ${usage.max_workspace_mb || 10} MB pure code`,
-        ].join("\n") + "\n"
-      );
+      const lines = [
+        `NanoVec Cloud Stats (${usage.key_prefix || "guest"} | plan: ${planUpper})`,
+        `  Monthly calls : ${used} / ${quota}`,
+        `  Total calls   : ${Number(usage.total_calls || 0).toLocaleString()}`,
+        `  Tokens saved  : ${saved.toLocaleString()} tok (~$${estUsd} est. at $3/1M tok)`,
+        `  Max repo size : ${usage.max_workspace_mb || 10} MB pure code`,
+      ];
+      if (planUpper === "GUEST") {
+        lines.push(`  Upgrade FREE  : 3,000 calls/mo (1-click GitHub/Google): ${opts.apiUrl}/#pricing`);
+      }
+      process.stdout.write(lines.join("\n") + "\n");
     }
     process.exit(0);
   } catch (err) {
