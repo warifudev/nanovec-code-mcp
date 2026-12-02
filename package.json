@@ -1,0 +1,31 @@
+{
+  "name": "nanovec-mcp",
+  "version": "0.8.1",
+  "description": "Thin zero-dependency OSS MCP client for NanoVec Cloud (Zero-Disk RAM server + local secret filtering)",
+  "type": "module",
+  "bin": {
+    "nanovec-mcp": "bin/nanovec-mcp.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "code-search",
+    "ast",
+    "nanovec"
+  ],
+  "license": "MIT"
+}
