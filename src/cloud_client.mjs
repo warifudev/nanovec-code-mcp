@@ -4,9 +4,11 @@ import { scanWorkspace } from "./scanner.mjs";
 const SYNC_DEBOUNCE_MS = 2000;
 const MAX_BATCH_BYTES = 6 * 1024 * 1024;
 
+export const DEFAULT_API_URL = "https://nanovec.tail9c27a8.ts.net";
+
 export class CloudClient {
   constructor({ apiUrl, apiKey }) {
-    this.apiUrl = String(apiUrl || "https://api.warifu.dev").replace(/\/+$/, "");
+    this.apiUrl = String(apiUrl || DEFAULT_API_URL).replace(/\/+$/, "");
     this.apiKey = String(apiKey || "").trim();
     this.lastSyncedAt = new Map();
     this.syncedRoots = new Map();
@@ -62,6 +64,7 @@ export class CloudClient {
         workspace_id: scanned.workspaceId,
         total_files: scanned.files.size,
         skipped_secrets: scanned.skippedSecrets,
+        skipped_secret_contents: scanned.skippedByReason?.secret_content || 0,
       };
     }
 
@@ -91,6 +94,7 @@ export class CloudClient {
         unchanged: scanned.files.size,
         total_files: scanned.files.size,
         skipped_secrets: scanned.skippedSecrets,
+        skipped_secret_contents: scanned.skippedByReason?.secret_content || 0,
       };
     }
 
@@ -133,6 +137,7 @@ export class CloudClient {
     return {
       workspace_id: scanned.workspaceId,
       skipped_secrets: scanned.skippedSecrets,
+      skipped_secret_contents: scanned.skippedByReason?.secret_content || 0,
       uploaded_files: needUpload.length,
       deleted_files: toDelete.length,
       sync: lastUploadResp?.sync || null,

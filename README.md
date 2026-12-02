@@ -1,27 +1,40 @@
-# `nanovec-mcp` (v0.8.1)
+# `nanovec-mcp` (v0.9.0)
 
-Thin, transparent, **zero-dependency** Node.js (`>= 18`) MCP client for **NanoVec Code Cloud** — stop Antigravity, Claude Code, and Cursor from wasting tokens reading entire files just to locate one function.
+Zero-dependency Node.js (`>= 18`) MCP client for **NanoVec Code Cloud** — give **Antigravity, Claude Code, Codex, OpenCode, Cursor, and Windsurf** 1-call pre-edit impact analysis (`code_impact`), call graphs (`call_graph`), and bilingual JP/EN code search (`code_search`) without Docker, GPU, or 400 MB model downloads.
 
-- **Measured on a 102-file polyglot repo**: **98.7% token reduction** (`126,837 -> 1,632 tokens`) and **1.41 ms** avg server search latency.
-- **Free Beta Key (1,000 calls/mo, no credit card)**: https://nanovec.tail9c27a8.ts.net/
-- **Pro Plan ($9/mo, 100,000 calls/mo fair-use, 50 MB/repo)**: instant activation & self-serve usage/savings tracker on the site.
+- **Pre-edit impact & call graph in 1 call**: Trace callers, implementations, and affected tests before editing shared code — things `grep` cannot do accurately.
+- **Lean `core` profile by default (6 tools)**: Keeps per-turn MCP tool schema overhead minimal (~60% smaller than 16-tool profiles). Pass `--profile full` whenever you want all 16 tools.
+- **Verify before syncing (`--dry-run`)**: Audit every file that would be synced and every secret blocked locally with 0 network calls.
+- **Auto-configure agent rules (`init-rules`)**: Safely appends concise usage rules to `AGENTS.md`, `CLAUDE.md`, or `.cursor/rules/nanovec.mdc` so your AI agent actually uses NanoVec instead of falling back to full-file reads.
+- **Free Beta Key (3,000 calls/mo, no credit card)**: https://nanovec.tail9c27a8.ts.net/
 
 ---
 
 ## Security & Privacy Guarantees
 
-- **0 External npm Dependencies**: Built 100% on Node.js built-in modules (`node:fs`, `node:path`, `node:crypto`, `node:child_process`) so you can audit every line of file handling in minutes.
-- **Client-Side Secret Blocking**: `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `id_rsa`, `id_ed25519`, `*secret*`, `*credential*`, `.npmrc`, `.netrc`, `.pypirc`, `.gitignore`-excluded files, and binaries never leave your machine.
-- **Zero-Disk Cloud RAM Server**: Source files never touch server SSD (`0 B` persisted). In-memory indexes automatically wipe after 60 minutes of inactivity, with transparent SHA-256 diff resync when you resume.
-- **Hybrid Local Execution**: `code_read_range` and `code_check` execute 100% locally on your machine without consuming cloud quota.
+- **0 External npm Dependencies**: Built 100% on Node.js built-ins (`node:fs`, `node:path`, `node:crypto`, `node:child_process`) so you can audit the entire client in minutes.
+- **Layered Local Secret Blocking (Filename + Content Scan)**:
+  - Blocks `.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.tfvars`, `id_rsa`, `id_ed25519`, `*secret*`, `*credential*`, `.npmrc`, `.netrc`, `.pypirc`.
+  - **Content scanner** inspects file text locally and blocks private key headers (`-----BEGIN ... PRIVATE KEY-----`), AWS/GitHub/Stripe/Slack/OpenAI/Anthropic/Google/NanoVec keys, DB URLs with passwords, and plaintext secret assignments in `.cfg`/`.conf`/`.ini`/`.yaml`/`.toml`/`.json`.
+  - Respects **nested `.gitignore`** files at every directory level plus custom **`.nanovecignore`**.
+- **Zero-Disk Cloud RAM Server**: Source files never touch server SSD (`0 B` persisted). In-memory indexes wipe automatically after 60 minutes of inactivity.
+- **Hybrid Local Execution (0 Cloud Quota)**: `code_read_range` and `code_check` run 100% locally.
 
 ---
 
-## Quick Setup (30 Seconds)
+## Quick Setup (2 Steps)
 
-1. Grab a free API key (`nv_live_...`) at **https://nanovec.tail9c27a8.ts.net/** (no card required).
-2. Add to your Antigravity / Claude Code / Cursor `mcp_config.json`:
+### Step 1: Audit locally (optional) & Connect MCP
 
+Inspect exactly what will be synced before connecting (0 network calls):
+
+```bash
+npx -y nanovec-mcp@latest --dry-run --root .
+```
+
+Grab a free API key (`nv_live_...`) at **https://nanovec.tail9c27a8.ts.net/**, then add to your client:
+
+**Antigravity / Cursor (`mcp_config.json`)**:
 ```json
 {
   "mcpServers": {
@@ -36,25 +49,64 @@ Thin, transparent, **zero-dependency** Node.js (`>= 18`) MCP client for **NanoVe
 }
 ```
 
-> `NANOVEC_API_URL` defaults to `https://nanovec.tail9c27a8.ts.net` and can be overridden in `env` if needed.
+**OpenAI Codex CLI (`~/.codex/config.toml`)**:
+```toml
+[mcp_servers.nanovec-code]
+command = "npx"
+args = ["-y", "nanovec-mcp@latest", "--root", "."]
+
+[mcp_servers.nanovec-code.env]
+NANOVEC_API_KEY = "nv_live_YOUR_API_KEY"
+```
+
+**OpenCode (`opencode.json`)**:
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "nanovec-code": {
+      "type": "local",
+      "command": ["npx", "-y", "nanovec-mcp@latest", "--root", "."],
+      "enabled": true,
+      "environment": {
+        "NANOVEC_API_KEY": "nv_live_YOUR_API_KEY"
+      }
+    }
+  }
+}
+```
+
+**Claude Code CLI**:
+```bash
+claude mcp add nanovec-code -e NANOVEC_API_KEY=nv_live_YOUR_API_KEY -- npx -y nanovec-mcp@latest --root .
+```
+
+### Step 2: Add Agent Rules so AI Actually Uses NanoVec
+
+```bash
+npx -y nanovec-mcp@latest init-rules
+```
+
+This safely appends a marked, idempotent section to your project's `AGENTS.md` / `CLAUDE.md` / `.cursor/rules/nanovec.mdc` (use `--target claude|agents|cursor|all` or `--dry-run` to preview).
+
+Check your saved tokens and remaining monthly quota anytime:
+```bash
+NANOVEC_API_KEY=nv_live_... npx -y nanovec-mcp@latest stats
+```
 
 ---
 
-## Included MCP Tools (16)
+## Tool Profiles
 
-| Category | Tools |
-|---|---|
-| **Discovery & Search** | `workspace_brief`, `workspace_overview`, `workspace_tree`, `code_search`, `code_grep` |
-| **AST & Graph Intelligence** | `code_outline`, `code_symbol`, `code_references`, `call_graph`, `code_impact` |
-| **Local Read & Checks (0 Quota)** | `code_read_range`, `code_check` |
-| **Quality & Memory** | `code_audit`, `code_idioms`, `project_memory`, `workspace_sync` |
-
-Also exposes MCP resources `nanovec://overview` and `nanovec://usage` (real-time saved tokens & monthly quota).
+- **Default (`--profile core`, 6 tools — recommended)**: `code_search`, `code_impact`, `call_graph`, `code_symbol`, `code_read_range` (local, 0 quota), `code_grep`.
+- **Full (`--profile full`, 16 tools)**: Adds `workspace_brief`, `workspace_overview`, `workspace_tree`, `code_outline`, `code_references`, `code_audit`, `code_check` (local, 0 quota), `code_idioms`, `project_memory`, `workspace_sync`.
 
 ---
 
 ## 日本語サマリー
 
-- **無料枠**: 月 1,000 コール・最大 10 MB / リポジトリ（クレカ不要・30秒で `nv_live_...` キー発行）: https://nanovec.tail9c27a8.ts.net/
-- **秘密情報の完全保護**: 外部 npm 依存ゼロ。`.env*`・`*.pem`・`*.key`・`.gitignore` 対象はローカルで自動除外され、サーバーもディスク保存ゼロ（60分でメモリ自動消去）です。
+- **強み**: Docker / GPU / 重量モデルのダウンロード不要。`npx` 1 本で **変更前の影響範囲 (`code_impact`)・呼び出しグラフ (`call_graph`)・日本語↔英語のコード検索 (`code_search`)** を利用できます。
+- **安心のローカル防御**: ファイル名だけでなく **ファイル中身の API キー・秘密鍵スキャン**、**サブディレクトリ含むネスト `.gitignore` & `.nanovecignore`** に対応。事前に `npx -y nanovec-mcp@latest --dry-run` で送信対象を全件確認できます。
+- **AI に使わせる `.md` 追記フォロー**: `npx -y nanovec-mcp@latest init-rules` 1 コマンドで `AGENTS.md` / `CLAUDE.md` / `.cursor/rules/nanovec.mdc` へ安全にルールを追記できます。
+- **無料枠**: 月 3,000 コール・最大 10 MB 純粋コード（約 25 万行相当・クレカ不要）: https://nanovec.tail9c27a8.ts.net/
 - **ライセンス**: MIT License ([LICENSE](./LICENSE))

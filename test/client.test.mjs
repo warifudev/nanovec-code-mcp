@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -7,18 +7,32 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 import { localReadRange } from "../src/local_tools.mjs";
-import { scanWorkspace } from "../src/scanner.mjs";
+import { cloudToolDefinitions } from "../src/mcp_stdio.mjs";
+import { initAgentRules, RULE_END_MARKER, RULE_START_MARKER } from "../src/rules_init.mjs";
+import { detectSecretContent, scanWorkspace } from "../src/scanner.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BIN_PATH = path.resolve(__dirname, "../bin/nanovec-mcp.mjs");
 
-test("scanWorkspace excludes secrets, gitignored files, and binaries", () => {
+test("scanWorkspace excludes path secrets, content secrets, nested .gitignore, .nanovecignore, and binaries", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nv_client_scan_"));
   try {
-    fs.mkdirSync(path.join(tmp, "src"), { recursive: true });
-    fs.writeFileSync(path.join(tmp, ".gitignore"), "ignored_dir/\n*.log\n");
+    fs.mkdirSync(path.join(tmp, "src/nested"), { recursive: true });
     fs.mkdirSync(path.join(tmp, "ignored_dir"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, ".gitignore"), "ignored_dir/\n*.log\n");
+    fs.writeFileSync(path.join(tmp, ".nanovecignore"), "private_notes/\n");
+    fs.mkdirSync(path.join(tmp, "private_notes"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "private_notes/todo.md"), "internal note\n");
+
+    // Nested .gitignore inside src/nested
+    fs.writeFileSync(path.join(tmp, "src/nested/.gitignore"), "generated.ts\n");
+    fs.writeFileSync(path.join(tmp, "src/nested/generated.ts"), "export const x = 1;\n");
+    fs.writeFileSync(path.join(tmp, "src/nested/keep.ts"), "export const ok = true;\n");
+
     fs.writeFileSync(path.join(tmp, "ignored_dir/skip.rs"), "pub fn skipped() {}\n");
     fs.writeFileSync(path.join(tmp, "debug.log"), "secret log line\n");
     fs.writeFileSync(path.join(tmp, ".env"), "API_KEY=do_not_send\n");
@@ -26,25 +40,127 @@ test("scanWorkspace excludes secrets, gitignored files, and binaries", () => {
     fs.writeFileSync(path.join(tmp, "private.key"), "PRIVATE KEY\n");
     fs.writeFileSync(path.join(tmp, "cert.pem"), "CERT\n");
     fs.writeFileSync(path.join(tmp, "my_secret.json"), "{}\n");
+
+    // Content-based secret files with innocuous names (e.g., ix01.cfg / prod.toml)
+    fs.writeFileSync(path.join(tmp, "ix01.cfg"), "router_password = SuperRealRouterPass99\n");
+    fs.writeFileSync(path.join(tmp, "src/leaked_aws.txt"), "aws = AKIAIOSFODNN7REALKEY\n");
+    fs.writeFileSync(path.join(tmp, "src/leaked_pem.txt"), "-----BEGIN RSA PRIVATE KEY-----\nabc\n");
+    // Safe config with placeholder should NOT be falsely blocked
+    fs.writeFileSync(path.join(tmp, "src/sample.toml"), 'api_key = "nv_live_YOUR_API_KEY"\n');
+
     fs.writeFileSync(path.join(tmp, "bin.dat"), Buffer.from([0x00, 0x01, 0x02]));
     const rsBody = "pub fn verify_token(t: &str) -> bool {\n    !t.is_empty()\n}\n";
     fs.writeFileSync(path.join(tmp, "src/lib.rs"), rsBody, "utf8");
 
     const res = scanWorkspace(tmp);
     assert.ok(res.workspaceId.startsWith("ws-"));
-    assert.equal(res.skippedSecrets, 5);
+    assert.equal(res.skippedByReason.secret_path, 5);
+    assert.equal(res.skippedByReason.secret_content, 3);
+    assert.equal(res.skippedSecrets, 8);
     assert.ok(res.files.has("src/lib.rs"));
+    assert.ok(res.files.has("src/nested/keep.ts"));
+    assert.ok(res.files.has("src/sample.toml"));
+
     assert.equal(res.files.has(".env"), false);
     assert.equal(res.files.has(".env.local"), false);
     assert.equal(res.files.has("private.key"), false);
     assert.equal(res.files.has("cert.pem"), false);
     assert.equal(res.files.has("my_secret.json"), false);
+    assert.equal(res.files.has("ix01.cfg"), false);
+    assert.equal(res.files.has("src/leaked_aws.txt"), false);
+    assert.equal(res.files.has("src/leaked_pem.txt"), false);
     assert.equal(res.files.has("ignored_dir/skip.rs"), false);
     assert.equal(res.files.has("debug.log"), false);
+    assert.equal(res.files.has("src/nested/generated.ts"), false);
+    assert.equal(res.files.has("private_notes/todo.md"), false);
     assert.equal(res.files.has("bin.dat"), false);
 
+    assert.ok(res.blockedSecretFiles.some((b) => b.path === "ix01.cfg" && b.reason.startsWith("secret_content:")));
     const expectedSha = crypto.createHash("sha256").update(rsBody, "utf8").digest("hex");
     assert.equal(res.manifest["src/lib.rs"], expectedSha);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("detectSecretContent distinguishes real credentials from safe placeholders", () => {
+  assert.equal(detectSecretContent("AKIA1234567890ABCDEF", "app.js"), "aws_access_key");
+  assert.equal(detectSecretContent("ghp_abcdefghijklmnopqrstuvwxyz1234567890", "run.sh"), "github_token");
+  assert.equal(detectSecretContent("postgres://admin:S3cretPass!@db.internal/prod", "db.ts"), "db_connection_password");
+  assert.equal(detectSecretContent("api_key = nv_live_YOUR_API_KEY", "config.toml"), null);
+  assert.equal(detectSecretContent('password = "changeme123"', "config.cfg"), null);
+  assert.equal(detectSecretContent('password = "RealProdPassword42!"', "config.cfg"), "config_secret_assignment");
+});
+
+test("cloudToolDefinitions core profile cuts schema size vs full profile", () => {
+  const core = cloudToolDefinitions("core");
+  const full = cloudToolDefinitions("full");
+  assert.equal(core.length, 6);
+  assert.equal(full.length, 16);
+  const coreBytes = Buffer.byteLength(JSON.stringify(core), "utf8");
+  const fullBytes = Buffer.byteLength(JSON.stringify(full), "utf8");
+  assert.ok(coreBytes < fullBytes * 0.55, `expected core (${coreBytes}B) << full (${fullBytes}B)`);
+  assert.deepEqual(
+    core.map((t) => t.name).sort(),
+    ["call_graph", "code_grep", "code_impact", "code_read_range", "code_search", "code_symbol"]
+  );
+});
+
+test("initAgentRules creates, safely appends, and stays idempotent on re-run", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nv_client_rules_"));
+  try {
+    // 1. Fresh repo -> creates AGENTS.md
+    const r1 = initAgentRules(tmp, { target: "auto" });
+    assert.equal(r1.files.length, 1);
+    assert.equal(r1.files[0].path, "AGENTS.md");
+    assert.equal(r1.files[0].status, "created");
+    const body1 = fs.readFileSync(path.join(tmp, "AGENTS.md"), "utf8");
+    assert.ok(body1.includes(RULE_START_MARKER) && body1.includes(RULE_END_MARKER));
+
+    // 2. Re-run -> unchanged (idempotent)
+    const r2 = initAgentRules(tmp, { target: "auto" });
+    assert.equal(r2.files[0].status, "unchanged");
+
+    // 3. Existing CLAUDE.md with user notes -> preserves user content & appends cleanly
+    const claudePath = path.join(tmp, "CLAUDE.md");
+    fs.writeFileSync(claudePath, "# My Project Rules\n- Always run tests.\n", "utf8");
+    const r3 = initAgentRules(tmp, { target: "claude" });
+    assert.equal(r3.files[0].status, "appended");
+    const claudeBody = fs.readFileSync(claudePath, "utf8");
+    assert.ok(claudeBody.startsWith("# My Project Rules\n- Always run tests.\n"));
+    assert.equal(claudeBody.split(RULE_START_MARKER).length - 1, 1);
+
+    // 4. Cursor target creates .cursor/rules/nanovec.mdc with frontmatter
+    const r4 = initAgentRules(tmp, { target: "cursor" });
+    assert.equal(r4.files[0].path, ".cursor/rules/nanovec.mdc");
+    assert.equal(r4.files[0].status, "created");
+    const cursorBody = fs.readFileSync(path.join(tmp, ".cursor/rules/nanovec.mdc"), "utf8");
+    assert.ok(cursorBody.startsWith("---\n") && cursorBody.includes("alwaysApply: true"));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("CLI --dry-run and init-rules --dry-run operate offline with zero writes", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nv_client_cli_"));
+  try {
+    fs.writeFileSync(path.join(tmp, "app.ts"), "export function hello() { return 1; }\n");
+    fs.writeFileSync(path.join(tmp, "router.cfg"), "admin_password = RealRouterSecret999\n");
+
+    const dryJsonRaw = execFileSync(process.execPath, [BIN_PATH, "--dry-run", "--json", "--root", tmp], {
+      encoding: "utf8",
+    });
+    const dry = JSON.parse(dryJsonRaw);
+    assert.equal(dry.sync_file_count, 1);
+    assert.equal(dry.files[0].path, "app.ts");
+    assert.equal(dry.skipped_secrets, 1);
+    assert.equal(dry.blocked_secret_files[0].path, "router.cfg");
+
+    const rulesPreview = execFileSync(process.execPath, [BIN_PATH, "init-rules", "--dry-run", "--root", tmp], {
+      encoding: "utf8",
+    });
+    assert.ok(rulesPreview.includes("AGENTS.md: would_created"));
+    assert.equal(fs.existsSync(path.join(tmp, "AGENTS.md")), false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -70,7 +186,7 @@ test("localReadRange blocks traversal and reads bounded lines", () => {
   }
 });
 
-test("MCP stdio client handles 410 WORKSPACE_EXPIRED resync, local tools, Content-Length, and resources", async () => {
+test("MCP stdio client defaults to core (6 tools), supports 410 resync, local tools, Content-Length, and stats CLI", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nv_client_mcp_"));
   let serverCalls = [];
   let expiredOnce = true;
@@ -85,7 +201,17 @@ test("MCP stdio client handles 410 WORKSPACE_EXPIRED resync, local tools, Conten
 
       res.setHeader("Content-Type", "application/json");
       if (req.url === "/v1/account/usage") {
-        res.end(JSON.stringify({ plan: "pro", used_calls: 1, monthly_quota: 10000, total_saved_tokens: 420 }));
+        res.end(
+          JSON.stringify({
+            key_prefix: "nv_live_test",
+            plan: "free",
+            used_calls: 12,
+            monthly_quota: 3000,
+            total_calls: 12,
+            total_saved_tokens: 42000,
+            max_workspace_mb: 10,
+          })
+        );
         return;
       }
       if (req.url === "/v1/sync/manifest") {
@@ -141,15 +267,20 @@ test("MCP stdio client handles 410 WORKSPACE_EXPIRED resync, local tools, Conten
     fs.writeFileSync(path.join(tmp, "src/app.rs"), "pub fn main() -> i32 { 42 }\n");
     fs.writeFileSync(path.join(tmp, ".env"), "SECRET=skip_me\n");
 
-    const child = spawn(process.execPath, [BIN_PATH, "--root", tmp, "--api-url", `http://127.0.0.1:${port}`, "--api-key", "nv_live_test"], {
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const child = spawn(
+      process.execPath,
+      [BIN_PATH, "--root", tmp, "--api-url", `http://127.0.0.1:${port}`, "--api-key", "nv_live_test"],
+      { stdio: ["pipe", "pipe", "pipe"] }
+    );
 
     const responses = [];
     let outBuf = Buffer.alloc(0);
     const waitForCount = (n) =>
       new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`Timeout waiting for ${n} responses; got ${responses.length}`)), 10000);
+        const timer = setTimeout(
+          () => reject(new Error(`Timeout waiting for ${n} responses; got ${responses.length}`)),
+          10000
+        );
         const check = () => {
           while (outBuf.length > 0) {
             if (outBuf.subarray(0, 15).toString("ascii").toLowerCase().startsWith("content-length:")) {
@@ -182,7 +313,6 @@ test("MCP stdio client handles 410 WORKSPACE_EXPIRED resync, local tools, Conten
         check();
       });
 
-    // 1. Initialize + tools/list + code_search (triggers 410 -> transparent resync -> retry!)
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) + "\n");
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }) + "\n");
     child.stdin.write(
@@ -193,7 +323,6 @@ test("MCP stdio client handles 410 WORKSPACE_EXPIRED resync, local tools, Conten
         params: { name: "code_search", arguments: { query: "main", include_text: true } },
       }) + "\n"
     );
-    // 2. Local tool code_read_range (must NOT hit mock HTTP server!)
     child.stdin.write(
       JSON.stringify({
         jsonrpc: "2.0",
@@ -202,15 +331,14 @@ test("MCP stdio client handles 410 WORKSPACE_EXPIRED resync, local tools, Conten
         params: { name: "code_read_range", arguments: { path: "src/app.rs", start_line: 1, end_line: 1 } },
       }) + "\n"
     );
-    // 3. Content-Length framed resources/read
     const clBody = JSON.stringify({ jsonrpc: "2.0", id: 5, method: "resources/read", params: { uri: "nanovec://usage" } });
     child.stdin.write(`Content-Length: ${Buffer.byteLength(clBody, "utf8")}\r\n\r\n${clBody}`);
     child.stdin.end();
 
     await waitForCount(5);
 
-    assert.equal(responses[0].result.serverInfo.version, "0.8.1");
-    assert.equal(responses[1].result.tools.length, 16);
+    assert.equal(responses[0].result.serverInfo.version, "0.9.0");
+    assert.equal(responses[1].result.tools.length, 6);
 
     const searchPayload = JSON.parse(responses[2].result.content[0].text);
     assert.equal(searchPayload.hits[0].path, "src/app.rs");
@@ -220,9 +348,8 @@ test("MCP stdio client handles 410 WORKSPACE_EXPIRED resync, local tools, Conten
     assert.equal(readPayload.content, "1: pub fn main() -> i32 { 42 }");
 
     const usagePayload = JSON.parse(responses[4].result.contents[0].text);
-    assert.equal(usagePayload.total_saved_tokens, 420);
+    assert.equal(usagePayload.total_saved_tokens, 42000);
 
-    // Verify 410 triggered second manifest/upload + retry, and uploaded files never included .env
     const callReqs = serverCalls.filter((c) => c.url === "/v1/mcp/call");
     const uploadReqs = serverCalls.filter((c) => c.url === "/v1/sync/upload");
     assert.equal(callReqs.length, 2);
@@ -230,6 +357,15 @@ test("MCP stdio client handles 410 WORKSPACE_EXPIRED resync, local tools, Conten
     for (const u of uploadReqs) {
       assert.ok(u.body.files.every((f) => f.path !== ".env"));
     }
+
+    // Also test stats CLI against mock server (async so in-process mockServer responds)
+    const { stdout: statsOut } = await execFileAsync(
+      process.execPath,
+      [BIN_PATH, "stats", "--api-url", `http://127.0.0.1:${port}`, "--api-key", "nv_live_test"],
+      { encoding: "utf8" }
+    );
+    assert.ok(statsOut.includes("12 / 3,000"));
+    assert.ok(statsOut.includes("42,000 tok"));
   } finally {
     mockServer.close();
     fs.rmSync(tmp, { recursive: true, force: true });

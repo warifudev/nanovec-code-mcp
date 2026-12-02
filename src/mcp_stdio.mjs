@@ -3,11 +3,26 @@ import path from "node:path";
 import { CloudClient } from "./cloud_client.mjs";
 import { localCodeCheck, localReadRange } from "./local_tools.mjs";
 
-export const CLIENT_VERSION = "0.8.1";
+export const CLIENT_VERSION = "0.9.0";
 const MCP_PROTOCOL_VERSION = "2024-11-05";
 
-export function cloudToolDefinitions() {
-  return [
+export const CORE_TOOL_NAMES = new Set([
+  "code_search",
+  "code_impact",
+  "call_graph",
+  "code_symbol",
+  "code_read_range",
+  "code_grep",
+]);
+
+export function normalizeProfile(profile) {
+  const p = String(profile || "core").trim().toLowerCase();
+  if (p === "full") return "full";
+  return "core";
+}
+
+export function cloudToolDefinitions(profile = "core") {
+  const all = [
     {
       name: "workspace_brief",
       description: "One-shot repo onboarding overview. Skip for targeted bug/symbol lookups; call code_search directly.",
@@ -241,11 +256,13 @@ export function cloudToolDefinitions() {
       },
     },
   ];
+  return normalizeProfile(profile) === "full" ? all : all.filter((t) => CORE_TOOL_NAMES.has(t.name));
 }
 
 export class McpSession {
-  constructor({ defaultRoot, apiUrl, apiKey }) {
+  constructor({ defaultRoot, apiUrl, apiKey, profile = "core" }) {
     this.activeRoot = fs.realpathSync(defaultRoot || process.cwd());
+    this.profile = normalizeProfile(profile);
     this.cloud = new CloudClient({ apiUrl, apiKey });
   }
 
@@ -291,7 +308,7 @@ export class McpSession {
     }
 
     if (method === "tools/list") {
-      return { jsonrpc: "2.0", id, result: { tools: cloudToolDefinitions() } };
+      return { jsonrpc: "2.0", id, result: { tools: cloudToolDefinitions(this.profile) } };
     }
 
     if (method === "resources/list") {

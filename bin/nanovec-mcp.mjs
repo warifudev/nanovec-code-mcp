@@ -1,12 +1,55 @@
 #!/usr/bin/env node
-import { McpSession, serveStdio } from "../src/mcp_stdio.mjs";
+import { CloudClient, DEFAULT_API_URL } from "../src/cloud_client.mjs";
+import { CLIENT_VERSION, McpSession, normalizeProfile, serveStdio } from "../src/mcp_stdio.mjs";
+import { initAgentRules } from "../src/rules_init.mjs";
+import { scanWorkspace } from "../src/scanner.mjs";
+
+function printHelp() {
+  process.stdout.write(
+    [
+      `nanovec-mcp v${CLIENT_VERSION} — Zero-dependency MCP client for NanoVec Code Cloud`,
+      "",
+      "Usage:",
+      "  nanovec-mcp [--root DIR] [--profile core|full] [--api-url URL] [--api-key KEY]",
+      "  nanovec-mcp --dry-run [--root DIR] [--json]",
+      "  nanovec-mcp init-rules [--root DIR] [--target auto|agents|claude|cursor|all] [--dry-run]",
+      "  nanovec-mcp stats [--api-url URL] [--api-key KEY] [--json]",
+      "",
+      "Options:",
+      "  --root DIR        Workspace root directory (default: current directory or NANOVEC_ROOT)",
+      "  --profile NAME    Tool schema profile: core (6 tools, default) or full (16 tools)",
+      "  --dry-run         Inspect files that would be synced and secrets blocked (0 network calls)",
+      "  --target TARGET   For init-rules: auto (default), agents, claude, cursor, or all",
+      "  --api-url URL     Cloud endpoint URL (default: NANOVEC_API_URL or built-in endpoint)",
+      "  --api-key KEY     NanoVec API key (default: NANOVEC_API_KEY)",
+      "  --json            Output JSON for --dry-run or stats",
+      "  -v, --version     Show client version",
+      "  -h, --help        Show this help",
+      "",
+      `Default API URL: ${DEFAULT_API_URL}`,
+    ].join("\n") + "\n"
+  );
+}
 
 function parseArgs(argv) {
-  let root = process.env.NANOVEC_ROOT || process.cwd();
-  let apiUrl = process.env.NANOVEC_API_URL || "https://nanovec.tail9c27a8.ts.net";
-  let apiKey = process.env.NANOVEC_API_KEY || "";
+  let command = "serve";
+  let startIdx = 0;
+  if (argv[0] === "init-rules" || argv[0] === "stats") {
+    command = argv[0];
+    startIdx = 1;
+  }
 
-  for (let i = 0; i < argv.length; i += 1) {
+  let root = process.env.NANOVEC_ROOT || process.cwd();
+  let apiUrl = process.env.NANOVEC_API_URL || DEFAULT_API_URL;
+  let apiKey = process.env.NANOVEC_API_KEY || "";
+  let profile = process.env.NANOVEC_PROFILE || "core";
+  let dryRun = false;
+  let jsonOut = false;
+  let target = "auto";
+  let showHelp = false;
+  let showVersion = false;
+
+  for (let i = startIdx; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === "--root" && argv[i + 1]) {
       root = argv[++i];
@@ -14,26 +57,163 @@ function parseArgs(argv) {
       apiUrl = argv[++i];
     } else if (a === "--api-key" && argv[i + 1]) {
       apiKey = argv[++i];
+    } else if (a === "--profile" && argv[i + 1]) {
+      profile = argv[++i];
+    } else if (a === "--target" && argv[i + 1]) {
+      target = argv[++i];
+    } else if (a === "--dry-run") {
+      dryRun = true;
+    } else if (a === "--json") {
+      jsonOut = true;
+    } else if (a === "--version" || a === "-v") {
+      showVersion = true;
     } else if (a === "--help" || a === "-h") {
-      process.stderr.write(
-        "Usage: nanovec-mcp [--root DIR] [--api-url URL] [--api-key KEY]\n" +
-          "Env: NANOVEC_API_URL (default https://nanovec.tail9c27a8.ts.net), NANOVEC_API_KEY\n"
-      );
-      process.exit(0);
+      showHelp = true;
     }
   }
-  return { root, apiUrl, apiKey };
+
+  return {
+    command,
+    root,
+    apiUrl,
+    apiKey,
+    profile: normalizeProfile(profile),
+    dryRun,
+    jsonOut,
+    target,
+    showHelp,
+    showVersion,
+  };
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 const opts = parseArgs(process.argv.slice(2));
+
+if (opts.showHelp) {
+  printHelp();
+  process.exit(0);
+}
+
+if (opts.showVersion) {
+  process.stdout.write(`${CLIENT_VERSION}\n`);
+  process.exit(0);
+}
+
+if (opts.command === "init-rules") {
+  const res = initAgentRules(opts.root, { target: opts.target, dryRun: opts.dryRun });
+  if (opts.jsonOut) {
+    process.stdout.write(JSON.stringify(res, null, 2) + "\n");
+  } else {
+    process.stdout.write(
+      `[nanovec-mcp v${CLIENT_VERSION}] init-rules (root=${res.root}, target=${res.target}${res.dryRun ? ", dry-run" : ""})\n`
+    );
+    for (const f of res.files) {
+      process.stdout.write(`  - ${f.path}: ${f.status}\n`);
+    }
+    if (res.dryRun) {
+      process.stdout.write("\nPreview block:\n" + res.ruleBlock + "\n");
+    } else {
+      process.stdout.write("\nDone! Your AI agent will now prefer code_impact / call_graph / code_search automatically.\n");
+    }
+  }
+  process.exit(0);
+}
+
+if (opts.command === "stats") {
+  if (!opts.apiKey) {
+    process.stderr.write("Error: NANOVEC_API_KEY (or --api-key) is required for 'stats'.\n");
+    process.exit(1);
+  }
+  const client = new CloudClient({ apiUrl: opts.apiUrl, apiKey: opts.apiKey });
+  try {
+    const usage = await client.getUsage();
+    const saved = Number(usage.total_saved_tokens || 0);
+    const estUsd = ((saved / 1_000_000) * 3.0).toFixed(2);
+    if (opts.jsonOut) {
+      process.stdout.write(JSON.stringify({ ...usage, estimated_usd_saved: Number(estUsd) }, null, 2) + "\n");
+    } else {
+      const used = Number(usage.used_calls || 0).toLocaleString();
+      const quota = Number(usage.monthly_quota || 0).toLocaleString();
+      process.stdout.write(
+        [
+          `NanoVec Cloud Stats (${usage.key_prefix || "nv_live_..."} | plan: ${String(usage.plan || "free").toUpperCase()})`,
+          `  Monthly calls : ${used} / ${quota}`,
+          `  Total calls   : ${Number(usage.total_calls || 0).toLocaleString()}`,
+          `  Tokens saved  : ${saved.toLocaleString()} tok (~$${estUsd} est. at $3/1M tok)`,
+          `  Max repo size : ${usage.max_workspace_mb || 10} MB pure code`,
+        ].join("\n") + "\n"
+      );
+    }
+    process.exit(0);
+  } catch (err) {
+    process.stderr.write(`Error: ${err.message || err}\n`);
+    process.exit(1);
+  }
+}
+
+if (opts.dryRun) {
+  const scanned = scanWorkspace(opts.root);
+  const fileList = Array.from(scanned.files.entries()).map(([p, meta]) => ({
+    path: p,
+    bytes: meta.bytes,
+  }));
+  if (opts.jsonOut) {
+    process.stdout.write(
+      JSON.stringify(
+        {
+          version: CLIENT_VERSION,
+          root: scanned.canonRoot,
+          workspace_id: scanned.workspaceId,
+          sync_file_count: fileList.length,
+          sync_total_bytes: scanned.totalBytes,
+          skipped_secrets: scanned.skippedSecrets,
+          skipped_by_reason: scanned.skippedByReason,
+          blocked_secret_files: scanned.blockedSecretFiles,
+          files: fileList,
+        },
+        null,
+        2
+      ) + "\n"
+    );
+  } else {
+    process.stdout.write(
+      [
+        `[nanovec-mcp v${CLIENT_VERSION}] --dry-run (0 bytes sent to cloud)`,
+        `  Root           : ${scanned.canonRoot}`,
+        `  Workspace ID   : ${scanned.workspaceId}`,
+        `  Would sync     : ${fileList.length} files (${formatBytes(scanned.totalBytes)} pure text)`,
+        `  Secrets blocked: ${scanned.skippedSecrets} (path=${scanned.skippedByReason.secret_path}, content=${scanned.skippedByReason.secret_content})`,
+        `  Ignored/Skipped: gitignore=${scanned.skippedByReason.gitignore}, nanovecignore=${scanned.skippedByReason.nanovecignore}, binary=${scanned.skippedByReason.binary}, >512KB=${scanned.skippedByReason.too_large}`,
+      ].join("\n") + "\n"
+    );
+    if (scanned.blockedSecretFiles.length > 0) {
+      process.stdout.write("\nBlocked secret files (NEVER uploaded):\n");
+      for (const b of scanned.blockedSecretFiles) {
+        process.stdout.write(`  [BLOCKED] ${b.path} (${b.reason})\n`);
+      }
+    }
+    process.stdout.write("\nFiles that would be synced:\n");
+    for (const f of fileList) {
+      process.stdout.write(`  ${f.path} (${formatBytes(f.bytes)})\n`);
+    }
+  }
+  process.exit(0);
+}
+
 const session = new McpSession({
   defaultRoot: opts.root,
   apiUrl: opts.apiUrl,
   apiKey: opts.apiKey,
+  profile: opts.profile,
 });
 
 process.stderr.write(
-  `[nanovec-mcp-client v0.8.0] ready (api=${opts.apiUrl}, root=${session.activeRoot}, zero-deps)\n`
+  `[nanovec-mcp-client v${CLIENT_VERSION}] ready (profile=${session.profile}, api=${opts.apiUrl}, root=${session.activeRoot}, zero-deps)\n`
 );
 
 await serveStdio(session, process.stdin, process.stdout);
