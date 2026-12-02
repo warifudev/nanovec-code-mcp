@@ -17,7 +17,7 @@ function printHelp() {
       "",
       "Options:",
       "  --root DIR        Workspace root directory (default: current directory or NANOVEC_ROOT)",
-      "  --profile NAME    Tool schema profile: core (6 tools, default) or full (16 tools)",
+      "  --profile NAME    Tool schema profile: core (4 tools, default) or full (16 tools)",
       "  --dry-run         Inspect files that would be synced and secrets blocked (0 network calls)",
       "  --target TARGET   For init-rules: auto (default), agents, claude, cursor, or all",
       "  --api-url URL     Cloud endpoint URL (default: NANOVEC_API_URL or built-in endpoint)",

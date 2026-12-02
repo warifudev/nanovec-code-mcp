@@ -6,15 +6,14 @@ export const RULE_END_MARKER = "<!-- nanovec-code:end -->";
 
 export const NANOVEC_RULE_BODY = [
   RULE_START_MARKER,
-  "## Code Intelligence & Impact Rules (NanoVec MCP)",
+  "## Code Intelligence & Impact Rules (NanoVec MCP — 4-Tool Core)",
   "",
   "When the `nanovec-code` MCP server is connected in this workspace:",
   "",
-  "1. **Before modifying any shared function, type, or API**: run `code_impact(target=...)` or `call_graph(symbol=...)` first to trace callers, implementations, and affected tests in 1 call.",
-  "2. **For conceptual, cross-file, or Japanese/English queries**: call `code_search(query=..., include_text=true, top_k=4)` instead of reading whole files.",
-  "3. **For exact symbol bodies**: use `code_symbol(name=..., include_body=true)`.",
-  "4. **Avoid redundant full-file reads**: do NOT re-read lines already returned by `code_search` or `code_symbol`; when more context is needed, call `code_read_range(path=..., start_line=..., end_line=...)` (runs 100% locally at 0 cloud quota).",
-  "5. **Simple known-file lookups**: standard `grep` or direct edits remain fine when you already know the exact file and line.",
+  "1. **Before modifying any shared function, type, or API**: run `code_impact(target=...)` or `call_graph(symbol=...)` first to trace callers and affected tests in 1 call.",
+  "2. **For conceptual, cross-file, or Japanese/English queries**: call `code_search(query=..., include_text=true, top_k=4)` (returns focused snippet for top match + pointers for remaining hits).",
+  "3. **Read extra lines locally at 0 cloud quota**: do NOT re-read lines already returned by `code_search`; call `code_read_range(path=..., start_line=..., end_line=...)` only for lines you still need.",
+  "4. **Simple known-file literal lookups**: use native `grep` / `rg` directly (0 schema overhead, fastest for exact 1-word matches).",
   RULE_END_MARKER,
 ].join("\n");
 

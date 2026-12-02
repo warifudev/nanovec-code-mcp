@@ -95,14 +95,14 @@ test("detectSecretContent distinguishes real credentials from safe placeholders"
 test("cloudToolDefinitions core profile cuts schema size vs full profile", () => {
   const core = cloudToolDefinitions("core");
   const full = cloudToolDefinitions("full");
-  assert.equal(core.length, 6);
+  assert.equal(core.length, 4);
   assert.equal(full.length, 16);
   const coreBytes = Buffer.byteLength(JSON.stringify(core), "utf8");
   const fullBytes = Buffer.byteLength(JSON.stringify(full), "utf8");
-  assert.ok(coreBytes < fullBytes * 0.55, `expected core (${coreBytes}B) << full (${fullBytes}B)`);
+  assert.ok(coreBytes < fullBytes * 0.35, `expected core (${coreBytes}B) << full (${fullBytes}B)`);
   assert.deepEqual(
     core.map((t) => t.name).sort(),
-    ["call_graph", "code_grep", "code_impact", "code_read_range", "code_search", "code_symbol"]
+    ["call_graph", "code_impact", "code_read_range", "code_search"]
   );
 });
 
@@ -186,7 +186,7 @@ test("localReadRange blocks traversal and reads bounded lines", () => {
   }
 });
 
-test("MCP stdio client defaults to core (6 tools), supports 410 resync, local tools, Content-Length, and stats CLI", async () => {
+test("MCP stdio client defaults to core (4 tools), supports 410 resync, local tools, Content-Length, and stats CLI", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nv_client_mcp_"));
   let serverCalls = [];
   let expiredOnce = true;
@@ -337,8 +337,8 @@ test("MCP stdio client defaults to core (6 tools), supports 410 resync, local to
 
     await waitForCount(5);
 
-    assert.equal(responses[0].result.serverInfo.version, "0.9.0");
-    assert.equal(responses[1].result.tools.length, 6);
+    assert.equal(responses[0].result.serverInfo.version, "0.9.1");
+    assert.equal(responses[1].result.tools.length, 4);
 
     const searchPayload = JSON.parse(responses[2].result.content[0].text);
     assert.equal(searchPayload.hits[0].path, "src/app.rs");

@@ -3,16 +3,14 @@ import path from "node:path";
 import { CloudClient } from "./cloud_client.mjs";
 import { localCodeCheck, localReadRange } from "./local_tools.mjs";
 
-export const CLIENT_VERSION = "0.9.0";
+export const CLIENT_VERSION = "0.9.1";
 const MCP_PROTOCOL_VERSION = "2024-11-05";
 
 export const CORE_TOOL_NAMES = new Set([
-  "code_search",
   "code_impact",
   "call_graph",
-  "code_symbol",
+  "code_search",
   "code_read_range",
-  "code_grep",
 ]);
 
 export function normalizeProfile(profile) {

@@ -1,9 +1,9 @@
-# `nanovec-mcp` (v0.9.0)
+# `nanovec-mcp` (v0.9.1)
 
 Zero-dependency Node.js (`>= 18`) MCP client for **NanoVec Code Cloud** — give **Antigravity, Claude Code, Codex, OpenCode, Cursor, and Windsurf** 1-call pre-edit impact analysis (`code_impact`), call graphs (`call_graph`), and bilingual JP/EN code search (`code_search`) without Docker, GPU, or 400 MB model downloads.
 
 - **Pre-edit impact & call graph in 1 call**: Trace callers, implementations, and affected tests before editing shared code — things `grep` cannot do accurately.
-- **Lean `core` profile by default (6 tools)**: Keeps per-turn MCP tool schema overhead minimal (~60% smaller than 16-tool profiles). Pass `--profile full` whenever you want all 16 tools.
+- **Ultra-lean `core` profile by default (4 tools)**: `code_impact`, `call_graph`, `code_search`, and local `code_read_range` — cutting per-turn MCP tool schema overhead by ~75% vs 16-tool profiles while letting native `grep` handle simple 1-word literals. Pass `--profile full` whenever you want all 16 tools.
 - **Verify before syncing (`--dry-run`)**: Audit every file that would be synced and every secret blocked locally with 0 network calls.
 - **Auto-configure agent rules (`init-rules`)**: Safely appends concise usage rules to `AGENTS.md`, `CLAUDE.md`, or `.cursor/rules/nanovec.mdc` so your AI agent actually uses NanoVec instead of falling back to full-file reads.
 - **Free Beta Key (3,000 calls/mo, no credit card)**: https://nanovec.tail9c27a8.ts.net/
@@ -98,8 +98,8 @@ NANOVEC_API_KEY=nv_live_... npx -y nanovec-mcp@latest stats
 
 ## Tool Profiles
 
-- **Default (`--profile core`, 6 tools — recommended)**: `code_search`, `code_impact`, `call_graph`, `code_symbol`, `code_read_range` (local, 0 quota), `code_grep`.
-- **Full (`--profile full`, 16 tools)**: Adds `workspace_brief`, `workspace_overview`, `workspace_tree`, `code_outline`, `code_references`, `code_audit`, `code_check` (local, 0 quota), `code_idioms`, `project_memory`, `workspace_sync`.
+- **Default (`--profile core`, 4 tools — recommended)**: `code_impact`, `call_graph`, `code_search`, `code_read_range` (local, 0 quota). Simple 1-word exact lookups stay on native `grep` (0 schema overhead).
+- **Full (`--profile full`, 16 tools)**: Adds `code_symbol`, `code_grep`, `workspace_brief`, `workspace_overview`, `workspace_tree`, `code_outline`, `code_references`, `code_audit`, `code_check` (local, 0 quota), `code_idioms`, `project_memory`, `workspace_sync`.
 
 ---
 
