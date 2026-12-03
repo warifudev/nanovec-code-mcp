@@ -1,18 +1,18 @@
 # `nanovec-mcp` (v0.9.2)
 
-Zero-dependency Node.js (`>= 18`) MCP client for **NanoVec Code Cloud** — give **Antigravity, Claude Code, Codex, OpenCode, Cursor, and Windsurf** 1-call pre-edit impact analysis (`code_impact`), call graphs (`call_graph`), and bilingual JP/EN code search (`code_search`) without Docker, GPU, or 400 MB model downloads.
+**Cut AI coding search tokens by 82% for Claude Code, Antigravity, Cursor, Codex & OpenCode** — 1-call edit-impact analysis (`code_impact`), call graphs (`call_graph`), and bilingual JP/EN code search (`code_search`) with zero Docker, zero GPU, and zero npm dependencies.
 
 ![NanoVec MCP vs git grep 15-second comparison demo](https://raw.githubusercontent.com/warifudev/nanovec-code-mcp/main/docs/nanovec-vs-grep-demo.gif)
 
-- **Try in 1 command — no signup or API key required (100 free calls/month guest trial)**:
+- **1-Command Setup — Try 100 Calls/Month With NO Signup**:
   ```bash
   npx -y nanovec-mcp@latest setup
   ```
-  Automatically adds the ultra-lean 4-tool MCP config (`.mcp.json` / `.cursor/mcp.json` / `opencode.json` / `.codex/config.toml`) and appends concise agent rules (`AGENTS.md` / `CLAUDE.md`) without touching your existing servers.
-- **Pre-edit impact & call graph in 1 call**: Trace callers, implementations, and affected tests before editing shared code — things `grep` cannot do accurately.
-- **Ultra-lean `core` profile by default (4 tools, 359 tok)**: `code_impact`, `call_graph`, `code_search`, and local `code_read_range` — cutting per-turn MCP tool schema overhead by ~75% vs 16-tool profiles while letting native `grep` handle simple 1-word literals. Pass `--profile full` whenever you want all 16 tools.
-- **Verify before syncing (`--dry-run`)**: Audit every file that would be synced and every secret blocked locally with 0 network calls.
-- **Unlock 3,000 FREE calls/month (1-click GitHub/Google, no card)**: https://nanovec.tail9c27a8.ts.net/#pricing → then run `npx -y nanovec-mcp@latest setup --key nv_live_...`.
+  Automatically configures NanoVec in your project MCP config (`.mcp.json` / `.cursor/mcp.json` / `opencode.json` / `.codex/config.toml`) **and** appends concise AI usage rules (`AGENTS.md` / `CLAUDE.md`) without touching existing servers.
+- **Proven on Unseen Public OSS (`gin`, `reqwest`, `hono`)**: **-82.0% net tokens** (including 4-tool schema overhead), **37 → 6 tool turns**, **6/6 (100%) hit rate**, **~1.8 ms** JP→EN search vs `git grep` + ±20-line reads ([full benchmark](./docs/PUBLIC_OSS_BENCHMARK.md)).
+- **Ultra-Lean 4-Tool Default (`359 tok` schema, -75% vs 16-tool profiles)**: Focuses strictly on what plain `grep` cannot do (`code_impact`, `call_graph`, `code_search`, local `code_read_range`) so your agent keeps using native `grep` for simple 1-word lookups.
+- **Offline Security Audit (`--dry-run`)**: Verify every file that would sync and every secret blocked locally with 0 network calls.
+- **Unlock 3,000 FREE Calls/Month (1-click GitHub/Google, no card)**: https://nanovec.tail9c27a8.ts.net/#pricing → then run `npx -y nanovec-mcp@latest setup --key nv_live_...`.
 
 ---
 
@@ -99,32 +99,32 @@ NANOVEC_API_KEY = "nv_live_YOUR_API_KEY"
 claude mcp add nanovec-code -e NANOVEC_API_KEY=nv_live_YOUR_API_KEY -- npx -y nanovec-mcp@latest --root .
 ```
 
-### Step 2: Add Agent Rules so AI Actually Uses NanoVec
+### For Manual Setup Only: Add Agent Rules (`init-rules`)
+
+*(Already handled automatically when you run `npx -y nanovec-mcp@latest setup` above.)* If you configured JSON manually, run this once so your AI agent actively uses NanoVec:
 
 ```bash
 npx -y nanovec-mcp@latest init-rules
 ```
 
-This safely appends a marked, idempotent section to your project's `AGENTS.md` / `CLAUDE.md` / `.cursor/rules/nanovec.mdc` (use `--target claude|agents|cursor|all` or `--dry-run` to preview).
-
-Check your saved tokens and remaining monthly quota anytime:
+Check your saved tokens and remaining monthly quota anytime (works in keyless guest mode too):
 ```bash
-NANOVEC_API_KEY=nv_live_... npx -y nanovec-mcp@latest stats
+npx -y nanovec-mcp@latest stats
 ```
 
 ---
 
 ## Tool Profiles
 
-- **Default (`--profile core`, 4 tools — recommended)**: `code_impact`, `call_graph`, `code_search`, `code_read_range` (local, 0 quota). Simple 1-word exact lookups stay on native `grep` (0 schema overhead).
+- **Default (`--profile core`, 4 tools — recommended)**: `code_impact`, `call_graph`, `code_search`, `code_read_range` (local, 0 quota). Simple 1-word exact lookups pair seamlessly with native `grep`.
 - **Full (`--profile full`, 16 tools)**: Adds `code_symbol`, `code_grep`, `workspace_brief`, `workspace_overview`, `workspace_tree`, `code_outline`, `code_references`, `code_audit`, `code_check` (local, 0 quota), `code_idioms`, `project_memory`, `workspace_sync`.
 
 ---
 
 ## 日本語サマリー
 
-- **強み**: Docker / GPU / 重量モデルのダウンロード不要。`npx` 1 本で **変更前の影響範囲 (`code_impact`)・呼び出しグラフ (`call_graph`)・日本語↔英語のコード検索 (`code_search`)** を利用できます。
-- **安心のローカル防御**: ファイル名だけでなく **ファイル中身の API キー・秘密鍵スキャン**、**サブディレクトリ含むネスト `.gitignore` & `.nanovecignore`** に対応。事前に `npx -y nanovec-mcp@latest --dry-run` で送信対象を全件確認できます。
-- **AI に使わせる `.md` 追記フォロー**: `npx -y nanovec-mcp@latest init-rules` 1 コマンドで `AGENTS.md` / `CLAUDE.md` / `.cursor/rules/nanovec.mdc` へ安全にルールを追記できます。
-- **無料枠**: 月 3,000 コール・最大 10 MB 純粋コード（約 25 万行相当・クレカ不要）: https://nanovec.tail9c27a8.ts.net/
+- **特長**: Claude Code・Antigravity・Cursor・Codex の探索トークンを **最大 82% 削減**。Docker / GPU / 重量モデル不要で、**修正前の影響調査・呼び出し関係・日本語からの英語コード検索（約 1.8 ms）** を追加できます。
+- **登録不要・1 コマンドで月 100 回お試し**: リポジトリで `npx -y nanovec-mcp@latest setup` を 1 回実行するだけで、MCP 設定と `AGENTS.md` / `CLAUDE.md` ルール追記が一括完了します。
+- **安心のローカル防御**: `.env` や秘密鍵に加え、ファイル中身の API キー・パスワードもローカルで自動遮断。`npx -y nanovec-mcp@latest --dry-run` で送信対象を事前確認できます（サーバーはディスク保存ゼロ・60 分でメモリ消去）。
+- **無料 3,000 回/月プラン**: 気に入ったら 1 クリック認証（GitHub / Google・クレカ不要）で月 3,000 回へ拡張可能: https://nanovec.tail9c27a8.ts.net/
 - **ライセンス**: MIT License ([LICENSE](./LICENSE))
