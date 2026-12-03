@@ -1,4 +1,4 @@
-# `nanovec-mcp` (v0.9.4)
+# `nanovec-mcp` (v0.9.5)
 
 **Cut AI coding search tokens by 82% for Claude Code, Antigravity, Cursor, Codex & OpenCode** — 1-call edit-impact analysis (`code_impact`), call graphs (`call_graph`), and bilingual JP/EN code search (`code_search`) with zero Docker, zero GPU, and zero npm dependencies.
 
@@ -6,9 +6,9 @@
 
 - **1-Command Setup — Try 100 Calls/Month With NO Signup**:
   ```bash
-  npx -y nanovec-mcp@0.9.4 setup
+  npx -y nanovec-mcp@0.9.5 setup
   ```
-  Automatically pins `nanovec-mcp@0.9.4` in your project MCP config (`.mcp.json` / `.cursor/mcp.json` / `opencode.json` / `.codex/config.toml`) **and** appends concise AI usage rules (`AGENTS.md` / `CLAUDE.md`) without touching existing servers. When you add `--key nv_live_...`, the key is saved strictly outside your repo in `~/.nanovec/credentials.json` (`0600`) — **never written in plaintext to git-tracked project files**.
+  Automatically pins `nanovec-mcp@0.9.5` in your project MCP config (`.mcp.json` / `.cursor/mcp.json` / `opencode.json` / `.codex/config.toml`) **and** appends concise AI usage rules (`AGENTS.md` / `CLAUDE.md`) without touching existing servers. When you add `--key nv_live_...`, the key is saved strictly outside your repo in `~/.nanovec/credentials.json` (`0600`) — **never written in plaintext to git-tracked project files**.
 - **Proven on Unseen Public OSS (`gin`, `reqwest`, `hono`)**: **-82.0% net tokens** (including 4-tool schema overhead), **37 → 6 tool turns**, **6/6 (100%) hit rate**, **~1.8 ms** JP→EN search vs `git grep` + ±20-line reads ([full benchmark](./docs/PUBLIC_OSS_BENCHMARK.md)).
 - **Ultra-Lean 4-Tool Default (`359 tok` schema, -75% vs 16-tool profiles)**: Focuses strictly on what plain `grep` cannot do (`code_impact`, `call_graph`, `code_search`, local `code_read_range`) so your agent keeps using native `grep` for simple 1-word lookups.
 - **Offline Security Audit (`--dry-run`)**: Verify every file that would sync and every secret blocked locally with 0 network calls.
@@ -23,7 +23,7 @@
   - Blocks `.env*`, `kubeconfig`, `.kube/config`, `*.tfstate*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.kdbx`, `*.ovpn`, `*.tfvars`, `id_rsa`, `id_ed25519`, `*secret*`, `*credential*`, `.npmrc`, `.netrc`, `.pypirc`.
   - **Content scanner** inspects file text locally and blocks private key headers (`-----BEGIN ... PRIVATE KEY-----`), AWS/GitHub/Stripe/Slack/OpenAI/Anthropic/Google/NanoVec keys, DB URLs with passwords, **network device CLI credentials** (Cisco IOS / NEC IX / Juniper `password plain`, `ike preshared-key`, `snmp-server community`, `enable secret` regardless of file extension), and plaintext secret/token assignments in `.cfg`/`.conf`/`.ini`/`.yaml`/`.toml`/`.json`/`.sh`/`.py` (with locale/i18n false-positive protection).
   - Respects **nested `.gitignore`** files at every directory level plus custom **`.nanovecignore`**.
-  - **Out-of-repo credential storage**: `setup --key` saves your API key strictly to `~/.nanovec/credentials.json` (`0600`) and pins the installed package version (`nanovec-mcp@0.9.4`) instead of floating `@latest`.
+  - **Out-of-repo credential storage**: `setup --key` saves your API key strictly to `~/.nanovec/credentials.json` (`0600`) and pins the installed package version (`nanovec-mcp@0.9.5`) instead of floating `@latest`.
 - **Zero-Disk Cloud RAM Server**: Source files never touch server SSD (`0 B` persisted). In-memory indexes wipe automatically after 60 minutes of inactivity.
 - **Hybrid Local Execution (0 Cloud Quota)**: `code_read_range` and `code_check` run 100% locally.
 

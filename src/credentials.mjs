@@ -1,11 +1,40 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export function getCredentialsPath(configDir = "") {
-  const base = String(configDir || process.env.NANOVEC_CONFIG_DIR || "").trim()
+export function getConfigDir(configDir = "") {
+  return String(configDir || process.env.NANOVEC_CONFIG_DIR || "").trim()
     || path.join(os.homedir(), ".nanovec");
-  return path.join(base, "credentials.json");
+}
+
+export function getCredentialsPath(configDir = "") {
+  return path.join(getConfigDir(configDir), "credentials.json");
+}
+
+export function getOrCreateGuestId({ configDir = "" } = {}) {
+  const idPath = path.join(getConfigDir(configDir), "guest_id");
+  try {
+    if (fs.existsSync(idPath)) {
+      const existing = fs.readFileSync(idPath, "utf8").trim();
+      if (/^[A-Za-z0-9_-]{16,128}$/.test(existing)) {
+        return existing;
+      }
+    }
+  } catch {
+    // regenerate below
+  }
+  const fresh = crypto.randomBytes(16).toString("hex");
+  try {
+    const dir = path.dirname(idPath);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(idPath, fresh + "\n", { encoding: "utf8", mode: 0o600 });
+    fs.chmodSync(dir, 0o700);
+    fs.chmodSync(idPath, 0o600);
+  } catch {
+    // Fallback to in-memory random guest ID if home dir is read-only
+  }
+  return fresh;
 }
 
 export function loadSavedApiKey({ configDir = "" } = {}) {

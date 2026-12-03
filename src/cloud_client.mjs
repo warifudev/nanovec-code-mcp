@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { getOrCreateGuestId } from "./credentials.mjs";
 import { scanWorkspace } from "./scanner.mjs";
 
 const SYNC_DEBOUNCE_MS = 2000;
@@ -7,9 +8,10 @@ const MAX_BATCH_BYTES = 6 * 1024 * 1024;
 export const DEFAULT_API_URL = "https://nanovec.dev";
 
 export class CloudClient {
-  constructor({ apiUrl, apiKey }) {
+  constructor({ apiUrl, apiKey, guestId = "" }) {
     this.apiUrl = String(apiUrl || DEFAULT_API_URL).replace(/\/+$/, "");
     this.apiKey = String(apiKey || "").trim();
+    this.guestId = this.apiKey ? "" : (String(guestId || "").trim() || getOrCreateGuestId());
     this.lastSyncedAt = new Map();
     this.syncedRoots = new Map();
   }
@@ -18,6 +20,8 @@ export class CloudClient {
     const headers = {};
     if (this.apiKey) {
       headers.Authorization = `Bearer ${this.apiKey}`;
+    } else if (this.guestId) {
+      headers["X-Nanovec-Guest-Id"] = this.guestId;
     }
     if (body !== null) {
       headers["Content-Type"] = "application/json";

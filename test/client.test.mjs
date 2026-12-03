@@ -337,7 +337,7 @@ test("MCP stdio client defaults to core (4 tools), supports 410 resync, local to
 
     await waitForCount(5);
 
-    assert.equal(responses[0].result.serverInfo.version, "0.9.4");
+    assert.equal(responses[0].result.serverInfo.version, "0.9.5");
     assert.equal(responses[1].result.tools.length, 4);
 
     const searchPayload = JSON.parse(responses[2].result.content[0].text);
@@ -401,7 +401,7 @@ test("setup wizard pins version, stores key outside repo in 0600 credentials.jso
     );
     const dryJson = JSON.parse(dryOut);
     assert.equal(dryJson.mode, "guest_trial");
-    assert.equal(dryJson.packageSpec, "nanovec-mcp@0.9.4");
+    assert.equal(dryJson.packageSpec, "nanovec-mcp@0.9.5");
     assert.equal(dryJson.configs[0].status, "would_update");
     assert.ok(!fs.existsSync(path.join(tmp, "AGENTS.md")));
 
@@ -418,7 +418,7 @@ test("setup wizard pins version, stores key outside repo in 0600 credentials.jso
     const mcpDoc = JSON.parse(fs.readFileSync(path.join(tmp, ".mcp.json"), "utf8"));
     assert.deepEqual(mcpDoc.mcpServers.other, { command: "echo", args: ["ok"] });
     assert.equal(mcpDoc.mcpServers["nanovec-code"].command, "npx");
-    assert.equal(mcpDoc.mcpServers["nanovec-code"].args[1], "nanovec-mcp@0.9.4");
+    assert.equal(mcpDoc.mcpServers["nanovec-code"].args[1], "nanovec-mcp@0.9.5");
     assert.equal(mcpDoc.mcpServers["nanovec-code"].env, undefined);
     assert.ok(fs.readFileSync(path.join(tmp, "AGENTS.md"), "utf8").includes("nanovec-code:start"));
 
@@ -492,5 +492,29 @@ test("scanner blocks network device CLI configs, kubeconfig, tfstate, scripts, a
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("keyless guest client persists 128-bit X-Nanovec-Guest-Id header for cross-NAT isolation", async () => {
+  const cfgDir = fs.mkdtempSync(path.join(os.tmpdir(), "nanovec_gid_test_"));
+  const seenHeaders = [];
+  const mockServer = http.createServer((req, res) => {
+    seenHeaders.push(req.headers["x-nanovec-guest-id"] || "");
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ plan: "guest", used_calls: 0, monthly_quota: 100, total_calls: 0, total_saved_tokens: 0 }));
+  });
+  await new Promise((r) => mockServer.listen(0, "127.0.0.1", r));
+  const { port } = mockServer.address();
+  try {
+    const env = { ...process.env, NANOVEC_CONFIG_DIR: cfgDir };
+    delete env.NANOVEC_API_KEY;
+    await execFileAsync(process.execPath, [BIN_PATH, "stats", "--api-url", `http://127.0.0.1:${port}`], { env });
+    await execFileAsync(process.execPath, [BIN_PATH, "stats", "--api-url", `http://127.0.0.1:${port}`], { env });
+    assert.equal(seenHeaders.length, 2);
+    assert.match(seenHeaders[0], /^[0-9a-f]{32}$/);
+    assert.equal(seenHeaders[0], seenHeaders[1], "guest_id must persist across calls");
+  } finally {
+    mockServer.close();
+    fs.rmSync(cfgDir, { recursive: true, force: true });
   }
 });
