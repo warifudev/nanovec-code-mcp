@@ -3,6 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+export function isSymlinkPath(targetPath) {
+  try {
+    return fs.lstatSync(targetPath).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 export function getConfigDir(configDir = "") {
   return String(configDir || process.env.NANOVEC_CONFIG_DIR || "").trim()
     || path.join(os.homedir(), ".nanovec");
@@ -27,6 +35,9 @@ export function getOrCreateGuestId({ configDir = "" } = {}) {
   const fresh = crypto.randomBytes(16).toString("hex");
   try {
     const dir = path.dirname(idPath);
+    if (isSymlinkPath(dir) || isSymlinkPath(idPath)) {
+      return fresh;
+    }
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(idPath, fresh + "\n", { encoding: "utf8", mode: 0o600 });
     fs.chmodSync(dir, 0o700);
@@ -54,13 +65,16 @@ export function saveApiKey(apiKey, { configDir = "", dryRun = false } = {}) {
   if (!clean) {
     return { path: credPath, status: "skipped_empty" };
   }
+  const dir = path.dirname(credPath);
+  if (isSymlinkPath(dir) || isSymlinkPath(credPath)) {
+    return { path: credPath, status: "skipped_symlink", error: "refusing to write credentials through symlink" };
+  }
   const existed = fs.existsSync(credPath);
   const prev = existed ? loadSavedApiKey({ configDir }) : "";
   if (existed && prev === clean) {
     return { path: credPath, status: "unchanged" };
   }
   if (!dryRun) {
-    const dir = path.dirname(credPath);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(
       credPath,

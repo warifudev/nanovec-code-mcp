@@ -11,16 +11,16 @@ Use this workflow whenever the `nanovec-code` MCP server (`nanovec-mcp`) is conn
 
 1. Run 1-command setup inside your repo (works immediately with **100 free calls/month guest trial**, no signup required; preview with `--dry-run`):
    ```bash
-   npx -y nanovec-mcp@0.9.6 setup
+   npx -y nanovec-mcp@0.9.7 setup
    ```
    *(For Antigravity, pass `--client antigravity`.)*
 2. Optionally inspect every file that would be synced locally (0 network calls):
    ```bash
-   npx -y nanovec-mcp@0.9.6 --dry-run --root .
+   npx -y nanovec-mcp@0.9.7 --dry-run --root .
    ```
 3. When ready to expand from 100 to **3,000 FREE calls/month** (1-click GitHub/Google, no card), grab a key at **https://nanovec.dev/#pricing** and store it without shell-history exposure:
    ```bash
-   printf '%s\n' "nv_live_YOUR_API_KEY" | npx -y nanovec-mcp@0.9.6 setup --key-stdin
+   printf '%s\n' "nv_live_YOUR_API_KEY" | npx -y nanovec-mcp@0.9.7 setup --key-stdin
    ```
 
 ## Recommended Workflow
@@ -38,4 +38,4 @@ Use this workflow whenever the `nanovec-code` MCP server (`nanovec-mcp`) is conn
 
 - Client-side path + content + network-device CLI secret scanning (`kubeconfig`, `*.tfstate*`, Cisco/NEC IX/Yamaha RTX CLI syntax, passphrases, scripts/configs/XML/JWT), nested `.gitignore`, and `.nanovecignore` block secrets locally before upload.
 - MCP tool calls enforce the configured `--root` boundary (blocking cross-directory escapes) and `code_read_range` enforces the same local secret filters.
-- `setup` saves API keys strictly outside git repositories in `~/.nanovec/credentials.json` (`0600`) and pins the MCP client version (`nanovec-mcp@0.9.6`). Never commit API keys into git-tracked files or prompt logs.
+- `setup` saves API keys strictly outside git repositories in `~/.nanovec/credentials.json` (`0600`) and pins the MCP client version (`nanovec-mcp@0.9.7`). Never commit API keys into git-tracked files or prompt logs.

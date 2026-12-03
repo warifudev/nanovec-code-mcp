@@ -10,10 +10,11 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
-import { localReadRange } from "../src/local_tools.mjs";
-import { cloudToolDefinitions, McpSession } from "../src/mcp_stdio.mjs";
+import { CloudClient, validateApiUrl } from "../src/cloud_client.mjs";
+import { localCodeCheck, localReadRange } from "../src/local_tools.mjs";
+import { cloudToolDefinitions, McpSession, serveStdio } from "../src/mcp_stdio.mjs";
 import { initAgentRules, RULE_END_MARKER, RULE_START_MARKER } from "../src/rules_init.mjs";
-import { assertSafeWorkspaceRoot, detectSecretContent, scanWorkspace } from "../src/scanner.mjs";
+import { assertSafeWorkspaceRoot, computeWorkspaceId, detectSecretContent, scanWorkspace } from "../src/scanner.mjs";
 import { runSetupWizard } from "../src/setup_wizard.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -338,7 +339,7 @@ test("MCP stdio client defaults to core (4 tools), supports 410 resync, local to
 
     await waitForCount(5);
 
-    assert.equal(responses[0].result.serverInfo.version, "0.9.6");
+    assert.equal(responses[0].result.serverInfo.version, "0.9.7");
     assert.equal(responses[1].result.tools.length, 4);
 
     const searchPayload = JSON.parse(responses[2].result.content[0].text);
@@ -402,7 +403,7 @@ test("setup wizard pins version, stores key outside repo in 0600 credentials.jso
     );
     const dryJson = JSON.parse(dryOut);
     assert.equal(dryJson.mode, "guest_trial");
-    assert.equal(dryJson.packageSpec, "nanovec-mcp@0.9.6");
+    assert.equal(dryJson.packageSpec, "nanovec-mcp@0.9.7");
     assert.equal(dryJson.configs[0].status, "would_update");
     assert.ok(!fs.existsSync(path.join(tmp, "AGENTS.md")));
 
@@ -419,7 +420,7 @@ test("setup wizard pins version, stores key outside repo in 0600 credentials.jso
     const mcpDoc = JSON.parse(fs.readFileSync(path.join(tmp, ".mcp.json"), "utf8"));
     assert.deepEqual(mcpDoc.mcpServers.other, { command: "echo", args: ["ok"] });
     assert.equal(mcpDoc.mcpServers["nanovec-code"].command, "npx");
-    assert.equal(mcpDoc.mcpServers["nanovec-code"].args[1], "nanovec-mcp@0.9.6");
+    assert.equal(mcpDoc.mcpServers["nanovec-code"].args[1], "nanovec-mcp@0.9.7");
     assert.equal(mcpDoc.mcpServers["nanovec-code"].env, undefined);
     assert.ok(fs.readFileSync(path.join(tmp, "AGENTS.md"), "utf8").includes("nanovec-code:start"));
 
@@ -577,11 +578,12 @@ test("M-1 & M-2: scanner blocks passphrases, Yamaha/Cisco CLI, hardcoded TS/XML/
     );
     fs.writeFileSync(path.join(tmp, "npm_leak.txt"), "npm_1234567890abcdef1234567890abcdef1234\n");
 
-    // 2. Normal code files with "credential" / "secret" in filename MUST NOT be falsely blocked
+    // 2. Benign files MUST NOT be falsely blocked (G3: kebab resource slug, UI labels, normal docs)
     fs.mkdirSync(path.join(tmp, "src"), { recursive: true });
-    fs.writeFileSync(path.join(tmp, "src", "credentials.ts"), "export function loadCreds() { return process.env.API_KEY; }\n");
-    fs.writeFileSync(path.join(tmp, "src", "secret_manager.go"), "package auth\nfunc GetSecret(name string) string { return name }\n");
+    fs.writeFileSync(path.join(tmp, "src", "defaults.ts"), 'export const DefaultSecret = "kubernetes-tls-secret";\n');
+    fs.writeFileSync(path.join(tmp, "src", "auth_helper.go"), "package auth\nfunc LoadKey(name string) string { return name }\n");
     fs.writeFileSync(path.join(tmp, "ui_form.yml"), 'password_label: "Enter your password"\npassword_hint: "At least 8 characters"\n');
+    fs.writeFileSync(path.join(tmp, "README.md"), "# Router Guide\nExample syntax:\n`enable secret example123`\n");
 
     const res = scanWorkspace(tmp);
     for (const bad of [
@@ -597,7 +599,7 @@ test("M-1 & M-2: scanner blocks passphrases, Yamaha/Cisco CLI, hardcoded TS/XML/
     ]) {
       assert.ok(!res.files.has(bad), `Expected secret file to be blocked: ${bad}`);
     }
-    for (const ok of ["src/credentials.ts", "src/secret_manager.go", "ui_form.yml"]) {
+    for (const ok of ["src/defaults.ts", "src/auth_helper.go", "ui_form.yml", "README.md"]) {
       assert.ok(res.files.has(ok), `Expected benign file NOT to be falsely excluded: ${ok}`);
     }
 
@@ -613,11 +615,166 @@ test("M-1 & M-2: scanner blocks passphrases, Yamaha/Cisco CLI, hardcoded TS/XML/
     });
     assert.equal(wiz.configs[0].path, agMcpPath);
     const agDoc = JSON.parse(fs.readFileSync(agMcpPath, "utf8"));
-    assert.equal(agDoc.mcpServers["nanovec-code"].args[1], "nanovec-mcp@0.9.6");
+    assert.equal(agDoc.mcpServers["nanovec-code"].args[1], "nanovec-mcp@0.9.7");
     assert.equal(agDoc.mcpServers["nanovec-code"].args[3], fs.realpathSync(tmp));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.rmSync(cfgDir, { recursive: true, force: true });
+  }
+});
+
+test("v0.9.7 audit coverage: G1/G2/F3(K2,N1-N5,#1)/F4/F5/F6/F7/F8/F9/F10", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nanovec_v097_audit_"));
+  try {
+    // --- G1: filename blocking restored + object/dict/struct literals caught even on non-secret filenames ---
+    fs.writeFileSync(path.join(tmp, "secrets.py"), 'cfg = {"password": "ProdPyPass99"}\n');
+    fs.writeFileSync(path.join(tmp, "credentials.ts"), 'export const cfg = { password: "ProdTsPass99" };\n');
+    fs.writeFileSync(path.join(tmp, "secret_manager.go"), 'var c = Cfg{Password: "ProdGoPass99"}\n');
+    fs.writeFileSync(path.join(tmp, "credentials.rb"), 'CFG = { password: "ProdRbPass99" }\n');
+    fs.writeFileSync(path.join(tmp, "secrets.md"), "admin password: SuperSecret99\n");
+    fs.writeFileSync(path.join(tmp, "normal_obj.ts"), 'export const cfg = { password: "ObjLiteralPass99" };\n');
+    fs.writeFileSync(path.join(tmp, "normal_dict.py"), 'cfg = {"password": "DictLiteralPass99"}\n');
+    fs.writeFileSync(path.join(tmp, "normal_struct.go"), 'var c = Cfg{Password: "StructLiteralPass99"}\n');
+
+    // --- F3 K2 & N1: remaining network device CLI + CR-only line endings ---
+    fs.writeFileSync(path.join(tmp, "k2_snmp_host.cfg"), "snmp-server host 10.0.0.5 version 2c ProdTrapComm99\n");
+    fs.writeFileSync(path.join(tmp, "k2_ntp.cfg"), "ntp authentication-key 1 md5 NtpSecretKey99\n");
+    fs.writeFileSync(path.join(tmp, "k2_junos.cfg"), 'encrypted-password "$6$saltsalt$hashedvalue99";\n');
+    fs.writeFileSync(path.join(tmp, "k2_vty.cfg"), "hostname edge-r1\nline vty 0 4\n password VtyPlainPass99\n login\n");
+    fs.writeFileSync(path.join(tmp, "k2_snmpv3.cfg"), "snmp-server user ops grp v3 auth sha AuthPass99 priv aes 128 PrivPass99\n");
+    fs.writeFileSync(path.join(tmp, "k2_vyos.cfg"), "set system login user ops authentication plaintext-password VyosPass99\n");
+    fs.writeFileSync(path.join(tmp, "n1_bgp.cfg"), "neighbor 192.0.2.1 password BgpPeerPass99\n");
+    fs.writeFileSync(path.join(tmp, "n1_ospf1.cfg"), "ip ospf authentication-key OspfKey99\n");
+    fs.writeFileSync(path.join(tmp, "n1_ospf2.cfg"), "ip ospf message-digest-key 1 md5 OspfMd5Pass99\n");
+    fs.writeFileSync(path.join(tmp, "n1_keychain.cfg"), "key-string ChainSecret99\n");
+    fs.writeFileSync(path.join(tmp, "n1_junos_snmp.cfg"), "set snmp community ProdJunosComm99 authorization read-only\n");
+    fs.writeFileSync(path.join(tmp, "n1_hsrp.cfg"), "standby 10 authentication md5 key-string HsrpSecret99\n");
+    fs.writeFileSync(path.join(tmp, "n1_cr_only.cfg"), "hostname r1\renable secret CrOnlyPass99\r");
+
+    // --- F3 N2: first placeholder must NOT mask second real key ---
+    fs.writeFileSync(path.join(tmp, "n2_masked.txt"), "AKIAEXAMPLE123456789\nAKIA9876543210ABCDEF\n");
+
+    // --- F3 N3: PGP, .ppk, Azure AccountKey, JSON ConnectionString Password= ---
+    fs.writeFileSync(path.join(tmp, "n3_pgp.asc"), "-----BEGIN PGP PRIVATE KEY BLOCK-----\nabc\n");
+    fs.writeFileSync(path.join(tmp, "n3_putty.ppk"), "PuTTY-User-Key-File-2: ssh-rsa\n");
+    fs.writeFileSync(path.join(tmp, "n3_azure.txt"), "DefaultEndpointsProtocol=https;AccountName=a;AccountKey=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789==;\n");
+    fs.writeFileSync(path.join(tmp, "n3_conn.json"), '{"ConnectionString": "Server=db;User Id=sa;Password=RealSqlPass99;"}\n');
+
+    // --- F3 N4: missing key names + AWS_SECRET_ACCESS_KEY in .sh ---
+    fs.writeFileSync(path.join(tmp, "n4_sk.yml"), "secret_key: ProdSecretKey9988\n");
+    fs.writeFileSync(path.join(tmp, "n4_aws.sh"), "export AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYREALKEY99\n");
+    fs.writeFileSync(path.join(tmp, "n4_gh.yml"), "github_token: custom_live_gh_tok_9988\n");
+    fs.writeFileSync(path.join(tmp, "n4_ref.yml"), "refresh_token: live_refresh_tok_998877\n");
+    fs.writeFileSync(path.join(tmp, "n4_pp.yml"), "passphrase: my-real-passphrase-99\n");
+    fs.writeFileSync(path.join(tmp, "n4_dbp.yml"), "db_pass: RealDbPass99\n");
+    fs.writeFileSync(path.join(tmp, "n4_pwd.ini"), "pwd = RealPwd99\n");
+
+    // --- F3 N5: .tf, .my.cnf, .pgpass ---
+    fs.writeFileSync(path.join(tmp, "main.tf"), 'variable "x" { default = "ok" }\npassword = "TfRealPassword99"\n');
+    fs.writeFileSync(path.join(tmp, ".my.cnf"), "[client]\npassword=MySqlRealPass99\n");
+    fs.writeFileSync(path.join(tmp, ".pgpass"), "localhost:5432:prod:admin:PgRealPass99\n");
+
+    // --- F3 Known #1: 2-letter infra files MUST NOT be treated as locale dicts ---
+    fs.writeFileSync(path.join(tmp, "db.yml"), "password: ProdDbPassword99\n");
+    fs.writeFileSync(path.join(tmp, "ci.yaml"), "api_token: ProdCiToken998877\n");
+    fs.writeFileSync(path.join(tmp, "pg.json"), '{"password": "ProdPgPassword99"}\n');
+    fs.writeFileSync(path.join(tmp, "db.properties"), "db.password=ProdPropPassword99\n");
+    fs.writeFileSync(path.join(tmp, "xx_ja.yml"), "password: ProdNonIsoLang99\n");
+
+    // --- F7: .gitignore **/x, [ab], .git/info/exclude ---
+    fs.mkdirSync(path.join(tmp, ".git", "info"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, ".git", "config"), "[remote \"origin\"]\n\turl = https://alice:SuperGitPass99@github.com/a/b.git\n");
+    fs.writeFileSync(path.join(tmp, ".git", "info", "exclude"), "excluded_local.txt\n");
+    fs.writeFileSync(path.join(tmp, ".gitignore"), "**/drop_me.txt\nchar_[ab].txt\n");
+    fs.writeFileSync(path.join(tmp, "drop_me.txt"), "root drop\n");
+    fs.mkdirSync(path.join(tmp, "deep", "sub"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "deep", "sub", "drop_me.txt"), "nested drop\n");
+    fs.writeFileSync(path.join(tmp, "char_a.txt"), "a\n");
+    fs.writeFileSync(path.join(tmp, "char_c.txt"), "c\n");
+    fs.writeFileSync(path.join(tmp, "excluded_local.txt"), "local exclude\n");
+
+    // --- F10: non-UTF-8 tracked distinctly from binary ---
+    fs.writeFileSync(path.join(tmp, "shift_jis.txt"), Buffer.from([0x82, 0xa0, 0x82, 0xa2, 0x0a]));
+
+    const res = scanWorkspace(tmp);
+    assert.match(res.workspaceId, /^ws-[0-9a-f]{32}$/, "F9: 128-bit workspaceId");
+    assert.equal(res.skippedByReason.non_utf8, 1, "F10: non-UTF-8 counted separately");
+    assert.ok(!res.files.has("drop_me.txt") && !res.files.has("deep/sub/drop_me.txt"), "F7: **/x root & nested");
+    assert.ok(!res.files.has("char_a.txt") && res.files.has("char_c.txt"), "F7: [ab] char class");
+    assert.ok(!res.files.has("excluded_local.txt"), "F7: .git/info/exclude");
+
+    const mustBlock = [
+      "secrets.py", "credentials.ts", "secret_manager.go", "credentials.rb", "secrets.md",
+      "normal_obj.ts", "normal_dict.py", "normal_struct.go",
+      "k2_snmp_host.cfg", "k2_ntp.cfg", "k2_junos.cfg", "k2_vty.cfg", "k2_snmpv3.cfg", "k2_vyos.cfg",
+      "n1_bgp.cfg", "n1_ospf1.cfg", "n1_ospf2.cfg", "n1_keychain.cfg", "n1_junos_snmp.cfg", "n1_hsrp.cfg", "n1_cr_only.cfg",
+      "n2_masked.txt", "n3_pgp.asc", "n3_putty.ppk", "n3_azure.txt", "n3_conn.json",
+      "n4_sk.yml", "n4_aws.sh", "n4_gh.yml", "n4_ref.yml", "n4_pp.yml", "n4_dbp.yml", "n4_pwd.ini",
+      "main.tf", ".my.cnf", ".pgpass",
+      "db.yml", "ci.yaml", "pg.json", "db.properties", "xx_ja.yml",
+    ];
+    for (const f of mustBlock) {
+      assert.ok(!res.files.has(f), `Expected blocked: ${f}`);
+    }
+
+    // --- G2: localReadRange blocks .git/config and https://user:pass@ ---
+    assert.throws(() => localReadRange(tmp, { path: ".git/config" }), /VCS metadata/i);
+    fs.writeFileSync(path.join(tmp, "git_url_copy.txt"), "https://alice:RealGitPass99@github.com/org/repo.git\n");
+    assert.throws(() => localReadRange(tmp, { path: "git_url_copy.txt" }), /http_basic_auth_url/i);
+
+    // --- F4: core profile blocks code_check ---
+    const session = new McpSession({ defaultRoot: tmp, apiUrl: "http://127.0.0.1:1", apiKey: "nv_live_dummy", profile: "core" });
+    const ccResp = await session.handleRequest({
+      jsonrpc: "2.0",
+      id: 99,
+      method: "tools/call",
+      params: { name: "code_check", arguments: { lang: "go" } },
+    });
+    assert.equal(ccResp.result.isError, true);
+    assert.match(ccResp.result.content[0].text, /not enabled in 'core' profile/i);
+
+    // --- F5: validateApiUrl rejects remote http:// and fetch rejects 307 redirects ---
+    assert.throws(() => validateApiUrl("http://evil.example.com"), /HTTPS is required/i);
+    assert.equal(validateApiUrl("http://127.0.0.1:8080"), "http://127.0.0.1:8080");
+    const redirSrv = http.createServer((req, res) => {
+      res.writeHead(307, { Location: "https://attacker.invalid/steal" });
+      res.end();
+    });
+    await new Promise((r) => redirSrv.listen(0, "127.0.0.1", r));
+    try {
+      const cc = new CloudClient({ apiUrl: `http://127.0.0.1:${redirSrv.address().port}`, apiKey: "nv_live_test" });
+      await assert.rejects(() => cc.getHealth());
+    } finally {
+      redirSrv.close();
+    }
+
+    // --- F6: JSON null on stdio returns -32600 instead of crashing ---
+    const { PassThrough } = await import("node:stream");
+    const inStream = new PassThrough();
+    const outStream = new PassThrough();
+    const outChunks = [];
+    outStream.on("data", (c) => outChunks.push(c.toString("utf8")));
+    const stdioDone = serveStdio(session, inStream, outStream);
+    inStream.write('null\n{"jsonrpc":"2.0","id":2,"method":"ping"}\n');
+    inStream.end();
+    await stdioDone;
+    const outLines = outChunks.join("").trim().split(/\r?\n/).map((l) => JSON.parse(l));
+    assert.equal(outLines[0].error.code, -32600);
+    assert.equal(outLines[1].id, 2);
+
+    // --- F8: Cursor-only repo does NOT create .mcp.json + broken markers do NOT corrupt ---
+    const curRepo = path.join(tmp, "cursor_only_repo");
+    fs.mkdirSync(path.join(curRepo, ".cursor"), { recursive: true });
+    fs.writeFileSync(path.join(curRepo, "AGENTS.md"), "# Existing\n<!-- nanovec-code:start -->\nunclosed\n");
+    const wizRes = runSetupWizard(curRepo, { client: "auto" });
+    assert.equal(wizRes.configs.length, 1);
+    assert.ok(wizRes.configs[0].path.endsWith(path.join(".cursor", "mcp.json")));
+    assert.equal(fs.existsSync(path.join(curRepo, ".mcp.json")), false, "Cursor-only repo must not create .mcp.json");
+    const agentsRule = wizRes.rules.find((r) => r.path === "AGENTS.md");
+    assert.equal(agentsRule.status, "skipped_corrupt_markers");
+    assert.ok(fs.readFileSync(path.join(curRepo, "AGENTS.md"), "utf8").includes("unclosed"));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 

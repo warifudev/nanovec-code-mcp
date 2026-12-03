@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { getOrCreateGuestId } from "./credentials.mjs";
-import { scanWorkspace } from "./scanner.mjs";
+import { assertSafeWorkspaceRoot, computeWorkspaceId, scanWorkspace } from "./scanner.mjs";
 
 const SYNC_DEBOUNCE_MS = 2000;
 const MAX_BATCH_BYTES = 6 * 1024 * 1024;
@@ -8,14 +8,39 @@ const DEFAULT_FETCH_TIMEOUT_MS = 25_000;
 
 export const DEFAULT_API_URL = "https://nanovec.dev";
 
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+export function validateApiUrl(rawUrl) {
+  const clean = String(rawUrl || DEFAULT_API_URL).trim().replace(/\/+$/, "");
+  let parsed;
+  try {
+    parsed = new URL(clean);
+  } catch {
+    throw new Error(`Invalid API URL: '${rawUrl}'`);
+  }
+  const proto = parsed.protocol.toLowerCase();
+  const host = parsed.hostname.toLowerCase();
+  if (proto === "https:") {
+    return clean;
+  }
+  if (proto === "http:" && (LOOPBACK_HOSTS.has(host) || process.env.NANOVEC_ALLOW_INSECURE_HTTP === "1")) {
+    return clean;
+  }
+  throw new Error(
+    `Refusing insecure API URL '${clean}': HTTPS is required for non-loopback hosts (set NANOVEC_ALLOW_INSECURE_HTTP=1 only for trusted local networks).`
+  );
+}
+
 export class CloudClient {
   constructor({ apiUrl, apiKey, guestId = "", timeoutMs = DEFAULT_FETCH_TIMEOUT_MS }) {
-    this.apiUrl = String(apiUrl || DEFAULT_API_URL).replace(/\/+$/, "");
+    this.apiUrl = validateApiUrl(apiUrl || DEFAULT_API_URL);
     this.apiKey = String(apiKey || "").trim();
     this.guestId = this.apiKey ? "" : (String(guestId || "").trim() || getOrCreateGuestId());
     this.timeoutMs = Math.max(1000, Number(timeoutMs) || DEFAULT_FETCH_TIMEOUT_MS);
     this.lastSyncedAt = new Map();
+    this.lastScanMeta = new Map();
     this.syncedRoots = new Map();
+    this.statCaches = new Map();
   }
 
   async _jsonFetch(endpoint, method = "GET", body = null) {
@@ -34,6 +59,7 @@ export class CloudClient {
         method,
         headers,
         body: body !== null ? JSON.stringify(body) : undefined,
+        redirect: "error",
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (err) {
@@ -70,18 +96,33 @@ export class CloudClient {
 
   async syncWorkspace(rootDir, force = false) {
     const canon = fs.realpathSync(rootDir);
-    const scanned = scanWorkspace(canon);
+    assertSafeWorkspaceRoot(canon);
+    const workspaceId = computeWorkspaceId(canon);
     const now = Date.now();
-    const prevTs = this.lastSyncedAt.get(scanned.workspaceId) || 0;
-    if (!force && now - prevTs < SYNC_DEBOUNCE_MS) {
+    const prevTs = this.lastSyncedAt.get(workspaceId) || 0;
+    const prevMeta = this.lastScanMeta.get(workspaceId);
+    // Check debounce BEFORE touching the filesystem (0ms on rapid consecutive tool calls)
+    if (!force && prevMeta && now - prevTs < SYNC_DEBOUNCE_MS) {
       return {
         skipped_debounce: true,
-        workspace_id: scanned.workspaceId,
-        total_files: scanned.files.size,
-        skipped_secrets: scanned.skippedSecrets,
-        skipped_secret_contents: scanned.skippedByReason?.secret_content || 0,
+        workspace_id: workspaceId,
+        total_files: prevMeta.totalFiles,
+        skipped_secrets: prevMeta.skippedSecrets,
+        skipped_secret_contents: prevMeta.skippedSecretContents,
       };
     }
+
+    let statCache = this.statCaches.get(workspaceId);
+    if (!statCache) {
+      statCache = new Map();
+      this.statCaches.set(workspaceId, statCache);
+    }
+    const scanned = scanWorkspace(canon, { statCache });
+    this.lastScanMeta.set(workspaceId, {
+      totalFiles: scanned.files.size,
+      skippedSecrets: scanned.skippedSecrets,
+      skippedSecretContents: scanned.skippedByReason?.secret_content || 0,
+    });
 
     const manResp = await this._jsonFetch("/v1/sync/manifest", "POST", {
       workspace_id: scanned.workspaceId,

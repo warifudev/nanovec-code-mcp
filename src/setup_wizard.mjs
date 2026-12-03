@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { loadSavedApiKey, saveApiKey } from "./credentials.mjs";
+import { isSymlinkPath, loadSavedApiKey, saveApiKey } from "./credentials.mjs";
 import { CLIENT_VERSION } from "./mcp_stdio.mjs";
 import { initAgentRules } from "./rules_init.mjs";
 
@@ -35,7 +35,24 @@ export function getAntigravityMcpConfigPath(overridePath = "") {
   return path.join(os.homedir(), ".gemini", "antigravity", "mcp_config.json");
 }
 
-function upsertJsonMcpConfig(absPath, rootKey, serverName, serverObj, { dryRun = false, extraRoot = {} } = {}) {
+function hasSymlinkInWriteTarget(absPath, stopDir = "") {
+  if (isSymlinkPath(absPath)) return true;
+  let cur = path.dirname(absPath);
+  const stop = stopDir ? path.resolve(stopDir) : "";
+  for (let depth = 0; depth < 6; depth += 1) {
+    if (isSymlinkPath(cur)) return true;
+    if (stop && path.resolve(cur) === stop) break;
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return false;
+}
+
+function upsertJsonMcpConfig(absPath, rootKey, serverName, serverObj, { dryRun = false, extraRoot = {}, stopDir = "" } = {}) {
+  if (hasSymlinkInWriteTarget(absPath, stopDir)) {
+    return { path: absPath, status: "skipped_symlink", error: "refusing to write through symlink" };
+  }
   const exists = fs.existsSync(absPath);
   let doc = {};
   if (exists) {
@@ -78,7 +95,10 @@ function upsertJsonMcpConfig(absPath, rootKey, serverName, serverObj, { dryRun =
   };
 }
 
-function upsertCodexToml(absPath, { profile, floating = false, dryRun = false }) {
+function upsertCodexToml(absPath, { profile, floating = false, dryRun = false, stopDir = "" }) {
+  if (hasSymlinkInWriteTarget(absPath, stopDir)) {
+    return { path: absPath, status: "skipped_symlink", error: "refusing to write through symlink" };
+  }
   const exists = fs.existsSync(absPath);
   const prev = exists ? fs.readFileSync(absPath, "utf8") : "";
   const markerStart = "# nanovec-code:start";
@@ -158,7 +178,14 @@ export function runSetupWizard(
     if (fs.existsSync(path.join(canonRoot, ".codex"))) {
       targets.push("codex");
     }
-    targets.push("claude");
+    // Only write .mcp.json if no other client was detected, OR Claude config/rules already exist
+    if (
+      targets.length === 0 ||
+      fs.existsSync(path.join(canonRoot, ".mcp.json")) ||
+      fs.existsSync(path.join(canonRoot, "CLAUDE.md"))
+    ) {
+      targets.push("claude");
+    }
   } else {
     targets.push(normClient);
   }
@@ -172,6 +199,7 @@ export function runSetupWizard(
       configChanges.push(
         upsertJsonMcpConfig(path.join(canonRoot, ".cursor", "mcp.json"), "mcpServers", "nanovec-code", stdEntry, {
           dryRun,
+          stopDir: canonRoot,
         })
       );
     } else if (t === "antigravity") {
@@ -179,6 +207,7 @@ export function runSetupWizard(
       configChanges.push(
         upsertJsonMcpConfig(agPath, "mcpServers", "nanovec-code", agEntry, {
           dryRun,
+          stopDir: path.dirname(path.dirname(agPath)),
         })
       );
     } else if (t === "opencode") {
@@ -191,6 +220,7 @@ export function runSetupWizard(
         upsertJsonMcpConfig(path.join(canonRoot, "opencode.json"), "mcp", "nanovec-code", ocEntry, {
           dryRun,
           extraRoot: { $schema: "https://opencode.ai/config.json" },
+          stopDir: canonRoot,
         })
       );
     } else if (t === "codex") {
@@ -199,12 +229,14 @@ export function runSetupWizard(
           profile,
           floating,
           dryRun,
+          stopDir: canonRoot,
         })
       );
     } else {
       configChanges.push(
         upsertJsonMcpConfig(path.join(canonRoot, ".mcp.json"), "mcpServers", "nanovec-code", stdEntry, {
           dryRun,
+          stopDir: canonRoot,
         })
       );
     }

@@ -53,9 +53,9 @@ For exact 1-word known-declaration lookups, native `git grep` + bounded read has
 2. **Use `code_impact` before editing shared code**: Replacing multi-turn grep + file verification with 1 structured `code_impact` call cuts tokens and tool turns dramatically while listing affected test files automatically.
 3. **Use `code_search` for Japanese / conceptual exploration**: Direct Japanese grep returns `0` hits on English codebases; NanoVec locates the target implementation with focused snippets in 1 call.
 
-## 7. How to Reproduce Independently (Public Client Only)
+## 7. What Can Be Verified Independently (Public Client)
 
-You can verify the exact 4-tool schema overhead, local `--dry-run` secret filtering, and live `code_impact` / `code_search` payloads against the same 3 public OSS repositories using only the public `nanovec-mcp@0.9.6` package (works immediately in keyless 100 calls/month guest mode):
+You can independently verify the 4-tool MCP schema size, local `--dry-run` secret filtering & file counts, and live `code_impact` / `code_search` tool responses against the same 3 public OSS repositories using the public `nanovec-mcp@0.9.7` package (works immediately in keyless 100 calls/month guest mode):
 
 ```bash
 # 1. Clone the 3 public OSS repos (pin exact commits above for 1:1 file counts)
@@ -65,16 +65,16 @@ git clone --depth 1 https://github.com/seanmonstar/reqwest.git oss-repos/reqwest
 git clone --depth 1 https://github.com/honojs/hono.git oss-repos/hono
 
 # 2. Verify local secret filtering & pure code size (0 network calls)
-npx -y nanovec-mcp@0.9.6 --dry-run --root ./oss-repos/gin
-npx -y nanovec-mcp@0.9.6 --dry-run --root ./oss-repos/reqwest
-npx -y nanovec-mcp@0.9.6 --dry-run --root ./oss-repos/hono
+npx -y nanovec-mcp@0.9.7 --dry-run --root ./oss-repos/gin
+npx -y nanovec-mcp@0.9.7 --dry-run --root ./oss-repos/reqwest
+npx -y nanovec-mcp@0.9.7 --dry-run --root ./oss-repos/hono
 
 # 3. Measure exact 4-tool MCP schema size via JSON-RPC stdio (0 network calls)
-printf '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n' | npx -y nanovec-mcp@0.9.6 --root ./oss-repos/gin
+printf '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n' | npx -y nanovec-mcp@0.9.7 --root ./oss-repos/gin
 
-# 4. Run a live benchmark query against https://nanovec.dev (keyless guest mode)
+# 4. Run a live query against https://nanovec.dev (keyless guest mode)
 printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"code_impact","arguments":{"target":"ClientIP"}}}\n' \
-  | npx -y nanovec-mcp@0.9.6 --root ./oss-repos/gin
+  | npx -y nanovec-mcp@0.9.7 --root ./oss-repos/gin
 ```
 
-> Note: The NanoVec Cloud indexing/search backend is a hosted service (`https://nanovec.dev`); the steps above reproduce all client-side metrics and live server responses directly without needing private server source code.
+> Transparency note: The commands above verify schema overhead, local scanning, and live NanoVec Cloud responses directly. The comparative `git grep` + ±20-line baseline measurements in Sections 3–5 were produced by an internal evaluation harness not bundled in the npm package, and server-side guarantees (zero-disk RAM storage, 60-minute TTL, guest tenant isolation) run on the hosted backend (`https://nanovec.dev`).

@@ -1,24 +1,31 @@
 {
   "name": "nanovec-mcp",
-  "version": "0.9.6",
-  "description": "Zero-dependency MCP client for NanoVec Code Cloud — pre-edit impact analysis, call graphs, and JP/EN code search with local secret scanning",
+  "version": "0.9.7",
+  "description": "Zero-dependency MCP client for NanoVec Code Cloud — 1-call edit-impact analysis, call graphs & JP/EN code search (-82% net search tokens, 4-tool core, 100 free guest calls/mo)",
   "type": "module",
-  "bin": {
-    "nanovec-mcp": "bin/nanovec-mcp.mjs"
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/warifudev/nanovec-code-mcp.git"
   },
-  "files": [
-    "bin",
-    "src",
-    "skill",
-    "docs",
-    "README.md"
-  ],
-  "publishConfig": {
-    "access": "public"
+  "homepage": "https://nanovec.dev",
+  "bugs": {
+    "url": "https://github.com/warifudev/nanovec-code-mcp/issues"
   },
   "engines": {
     "node": ">=18.0.0"
   },
+  "bin": {
+    "nanovec-mcp": "./bin/nanovec-mcp.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "skill/",
+    "docs/PUBLIC_OSS_BENCHMARK.md",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "test": "node --test test/*.test.mjs"
   },
@@ -26,8 +33,13 @@
     "mcp",
     "model-context-protocol",
     "code-search",
-    "ast",
+    "impact-analysis",
+    "call-graph",
+    "antigravity",
+    "claude-code",
+    "cursor",
+    "codex",
+    "opencode",
     "nanovec"
-  ],
-  "license": "MIT"
+  ]
 }

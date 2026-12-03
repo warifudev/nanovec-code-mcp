@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isSymlinkPath } from "./credentials.mjs";
 
 export const RULE_START_MARKER = "<!-- nanovec-code:start -->";
 export const RULE_END_MARKER = "<!-- nanovec-code:end -->";
@@ -32,9 +33,17 @@ export function upsertMarkedSection(existingContent, block, leadingHeader = "") 
     const before = existingContent.slice(0, startIdx);
     const after = existingContent.slice(endIdx + RULE_END_MARKER.length);
     const updated = `${before}${block}${after}`;
+    const normalized = updated.endsWith("\n") ? updated : `${updated}\n`;
     return {
-      content: updated.endsWith("\n") ? updated : `${updated}\n`,
-      status: updated === existingContent ? "unchanged" : "updated",
+      content: normalized,
+      status: normalized === existingContent ? "unchanged" : "updated",
+    };
+  }
+  if (startIdx >= 0 || endIdx >= 0) {
+    // Broken, unpaired, or reversed markers — refuse to corrupt existing file
+    return {
+      content: existingContent,
+      status: "skipped_corrupt_markers",
     };
   }
 
@@ -103,12 +112,21 @@ export function initAgentRules(rootDir, { target = "auto", dryRun = false } = {}
   const results = [];
 
   for (const t of targets) {
+    if (isSymlinkPath(t.abs) || isSymlinkPath(path.dirname(t.abs))) {
+      results.push({
+        path: t.rel,
+        absPath: t.abs,
+        status: "skipped_symlink",
+        error: "refusing to write rules through symlink",
+      });
+      continue;
+    }
     const exists = fs.existsSync(t.abs);
     const existing = exists ? fs.readFileSync(t.abs, "utf8") : "";
     const { content, status } = upsertMarkedSection(existing, NANOVEC_RULE_BODY, t.header);
     const finalStatus = !exists ? "created" : status;
 
-    if (!dryRun && finalStatus !== "unchanged") {
+    if (!dryRun && finalStatus !== "unchanged" && finalStatus !== "skipped_corrupt_markers") {
       fs.mkdirSync(path.dirname(t.abs), { recursive: true });
       fs.writeFileSync(t.abs, content, "utf8");
     }
@@ -116,7 +134,12 @@ export function initAgentRules(rootDir, { target = "auto", dryRun = false } = {}
     results.push({
       path: t.rel,
       absPath: t.abs,
-      status: dryRun ? `would_${finalStatus}` : finalStatus,
+      status:
+        finalStatus === "skipped_corrupt_markers"
+          ? finalStatus
+          : dryRun
+            ? `would_${finalStatus}`
+            : finalStatus,
     });
   }
 

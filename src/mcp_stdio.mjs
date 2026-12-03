@@ -3,7 +3,7 @@ import path from "node:path";
 import { CloudClient } from "./cloud_client.mjs";
 import { localCodeCheck, localReadRange } from "./local_tools.mjs";
 
-export const CLIENT_VERSION = "0.9.6";
+export const CLIENT_VERSION = "0.9.7";
 const MCP_PROTOCOL_VERSION = "2024-11-05";
 
 export const CORE_TOOL_NAMES = new Set([
@@ -384,6 +384,11 @@ export class McpSession {
       const toolName = String(params.name || "");
       const args = params.arguments && typeof params.arguments === "object" ? params.arguments : {};
       try {
+        if (this.profile !== "full" && !CORE_TOOL_NAMES.has(toolName)) {
+          throw new Error(
+            `Tool '${toolName}' is not enabled in '${this.profile}' profile (restart with --profile full to enable).`
+          );
+        }
         const targetRoot = this._resolveTargetRoot(args);
         let resultVal;
         if (toolName === "code_read_range") {
@@ -397,13 +402,14 @@ export class McpSession {
           const cleanArgs = { ...args };
           delete cleanArgs.root;
           const cloudRes = await this.cloud.callTool(targetRoot, toolName, cleanArgs);
-          resultVal = cloudRes.result;
+          resultVal = cloudRes?.result;
         }
+        const textOut = JSON.stringify(resultVal === undefined ? null : resultVal);
         return {
           jsonrpc: "2.0",
           id,
           result: {
-            content: [{ type: "text", text: JSON.stringify(resultVal) }],
+            content: [{ type: "text", text: textOut }],
           },
         };
       } catch (err) {
@@ -500,6 +506,17 @@ export function serveStdio(session, stdin = process.stdin, stdout = process.stdo
         writeResponse(
           stdout,
           { jsonrpc: "2.0", id: null, error: { code: -32700, message: `parse error: ${err.message}` } },
+          useContentLength
+        )
+      );
+      return;
+    }
+
+    if (!req || typeof req !== "object" || Array.isArray(req)) {
+      queue = queue.then(() =>
+        writeResponse(
+          stdout,
+          { jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid request: expected JSON object" } },
           useContentLength
         )
       );

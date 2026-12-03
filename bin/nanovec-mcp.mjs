@@ -264,7 +264,7 @@ if (opts.dryRun) {
         `  Workspace ID   : ${scanned.workspaceId}`,
         `  Would sync     : ${fileList.length} files (${formatBytes(scanned.totalBytes)} pure text)`,
         `  Secrets blocked: ${scanned.skippedSecrets} (path=${scanned.skippedByReason.secret_path}, content=${scanned.skippedByReason.secret_content})`,
-        `  Ignored/Skipped: gitignore=${scanned.skippedByReason.gitignore}, nanovecignore=${scanned.skippedByReason.nanovecignore}, binary=${scanned.skippedByReason.binary}, >512KB=${scanned.skippedByReason.too_large}`,
+        `  Ignored/Skipped: gitignore=${scanned.skippedByReason.gitignore}, nanovecignore=${scanned.skippedByReason.nanovecignore}, binary=${scanned.skippedByReason.binary}, non_utf8=${scanned.skippedByReason.non_utf8}, >512KB=${scanned.skippedByReason.too_large}`,
       ].join("\n") + "\n"
     );
     if (scanned.blockedSecretFiles.length > 0) {

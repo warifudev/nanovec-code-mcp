@@ -5,6 +5,24 @@ import { detectSecretContent, isBlockedSecretPath } from "./scanner.mjs";
 
 const MAX_READ_RANGE_BYTES = 16 * 1024 * 1024;
 const MAX_READ_RANGE_LINES = 250;
+const BLOCKED_VCS_DIRS = new Set([".git", ".hg", ".svn"]);
+const SAFE_SUBPROCESS_ENV_KEYS = new Set([
+  "PATH", "Path", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
+  "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR",
+  "SystemRoot", "SYSTEMROOT", "ComSpec", "COMSPEC", "PATHEXT", "WINDIR",
+  "CARGO_HOME", "RUSTUP_HOME", "GOPATH", "GOMODCACHE", "GOCACHE", "GOROOT",
+  "NODE_PATH", "LANG", "LC_ALL", "TERM", "CI", "NO_COLOR", "FORCE_COLOR",
+]);
+
+function buildSanitizedEnv(sourceEnv = process.env) {
+  const out = {};
+  for (const [k, v] of Object.entries(sourceEnv || {})) {
+    if (v !== undefined && SAFE_SUBPROCESS_ENV_KEYS.has(k)) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
 
 export function resolveSafeLocalPath(rootDir, relPath) {
   const canonRoot = fs.realpathSync(rootDir);
@@ -32,6 +50,10 @@ export function localReadRange(rootDir, args = {}) {
   const abs = resolveSafeLocalPath(rootDir, relPath);
   const canonRoot = fs.realpathSync(rootDir);
   const normRel = path.relative(canonRoot, abs).replace(/\\/g, "/");
+  const segments = normRel.split("/");
+  if (segments.some((seg) => BLOCKED_VCS_DIRS.has(seg.toLowerCase()))) {
+    throw new Error(`Access denied: '${relPath}' inside VCS metadata directory cannot be read.`);
+  }
   if (isBlockedSecretPath(normRel)) {
     throw new Error(`Access denied: '${relPath}' is blocked by local secret path protection.`);
   }
@@ -164,8 +186,16 @@ export function localCodeCheck(rootDir, args = {}) {
       cmdArgs = ["vet", goTgt];
     }
   } else if (lang === "ts" || lang === "typescript" || lang === "js") {
-    cmd = process.platform === "win32" ? "npx.cmd" : "npx";
-    cmdArgs = ["tsc", "--noEmit"];
+    const localTscJs = path.join(canonRoot, "node_modules", "typescript", "bin", "tsc");
+    if (fs.existsSync(localTscJs)) {
+      cmd = process.execPath;
+      cmdArgs = [localTscJs, "--noEmit"];
+    } else if (process.platform === "win32") {
+      throw new Error("local TypeScript compiler not found at node_modules/typescript/bin/tsc");
+    } else {
+      cmd = "npx";
+      cmdArgs = ["tsc", "--noEmit"];
+    }
   } else {
     throw new Error(`unsupported local code_check lang: ${lang}`);
   }
@@ -173,6 +203,7 @@ export function localCodeCheck(rootDir, args = {}) {
   try {
     const out = execFileSync(cmd, cmdArgs, {
       cwd: workDir,
+      env: buildSanitizedEnv(process.env),
       timeout: timeoutMs,
       encoding: "utf8",
       shell: false,
