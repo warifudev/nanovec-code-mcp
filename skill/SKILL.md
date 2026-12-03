@@ -17,7 +17,7 @@ Use this workflow whenever the `nanovec-code` MCP server (`nanovec-mcp`) is conn
    ```bash
    npx -y nanovec-mcp@latest --dry-run --root .
    ```
-3. When ready to expand from 100 to **3,000 FREE calls/month** (1-click GitHub/Google, no card), grab a key at **https://nanovec.tail9c27a8.ts.net/#pricing** and run `npx -y nanovec-mcp@latest setup --key nv_live_...`.
+3. When ready to expand from 100 to **3,000 FREE calls/month** (1-click GitHub/Google, no card), grab a key at **https://nanovec.dev/#pricing** and run `npx -y nanovec-mcp@latest setup --key nv_live_...`.
 
 ## Recommended Workflow
 

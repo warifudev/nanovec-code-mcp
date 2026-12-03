@@ -1,4 +1,4 @@
-# `nanovec-mcp` (v0.9.2)
+# `nanovec-mcp` (v0.9.3)
 
 **Cut AI coding search tokens by 82% for Claude Code, Antigravity, Cursor, Codex & OpenCode** — 1-call edit-impact analysis (`code_impact`), call graphs (`call_graph`), and bilingual JP/EN code search (`code_search`) with zero Docker, zero GPU, and zero npm dependencies.
 
@@ -12,7 +12,7 @@
 - **Proven on Unseen Public OSS (`gin`, `reqwest`, `hono`)**: **-82.0% net tokens** (including 4-tool schema overhead), **37 → 6 tool turns**, **6/6 (100%) hit rate**, **~1.8 ms** JP→EN search vs `git grep` + ±20-line reads ([full benchmark](./docs/PUBLIC_OSS_BENCHMARK.md)).
 - **Ultra-Lean 4-Tool Default (`359 tok` schema, -75% vs 16-tool profiles)**: Focuses strictly on what plain `grep` cannot do (`code_impact`, `call_graph`, `code_search`, local `code_read_range`) so your agent keeps using native `grep` for simple 1-word lookups.
 - **Offline Security Audit (`--dry-run`)**: Verify every file that would sync and every secret blocked locally with 0 network calls.
-- **Unlock 3,000 FREE Calls/Month (1-click GitHub/Google, no card)**: https://nanovec.tail9c27a8.ts.net/#pricing → then run `npx -y nanovec-mcp@latest setup --key nv_live_...`.
+- **Unlock 3,000 FREE Calls/Month (1-click GitHub/Google, no card)**: https://nanovec.dev/#pricing → then run `npx -y nanovec-mcp@latest setup --key nv_live_...`.
 
 ---
 
@@ -36,7 +36,7 @@ Run inside your repository (preview first with `--dry-run`):
 npx -y nanovec-mcp@latest setup
 ```
 
-This configures the 4-tool MCP server in **100 calls/month keyless guest mode** and appends concise agent rules to `AGENTS.md` / `CLAUDE.md`. When ready for **3,000 FREE calls/month**, grab a free key at **https://nanovec.tail9c27a8.ts.net/#pricing** and run:
+This configures the 4-tool MCP server in **100 calls/month keyless guest mode** and appends concise agent rules to `AGENTS.md` / `CLAUDE.md`. When ready for **3,000 FREE calls/month**, grab a free key at **https://nanovec.dev/#pricing** and run:
 
 ```bash
 npx -y nanovec-mcp@latest setup --key nv_live_YOUR_API_KEY
@@ -126,5 +126,5 @@ npx -y nanovec-mcp@latest stats
 - **特長**: Claude Code・Antigravity・Cursor・Codex の探索トークンを **最大 82% 削減**。Docker / GPU / 重量モデル不要で、**修正前の影響調査・呼び出し関係・日本語からの英語コード検索（約 1.8 ms）** を追加できます。
 - **登録不要・1 コマンドで月 100 回お試し**: リポジトリで `npx -y nanovec-mcp@latest setup` を 1 回実行するだけで、MCP 設定と `AGENTS.md` / `CLAUDE.md` ルール追記が一括完了します。
 - **安心のローカル防御**: `.env` や秘密鍵に加え、ファイル中身の API キー・パスワードもローカルで自動遮断。`npx -y nanovec-mcp@latest --dry-run` で送信対象を事前確認できます（サーバーはディスク保存ゼロ・60 分でメモリ消去）。
-- **無料 3,000 回/月プラン**: 気に入ったら 1 クリック認証（GitHub / Google・クレカ不要）で月 3,000 回へ拡張可能: https://nanovec.tail9c27a8.ts.net/
+- **無料 3,000 回/月プラン**: 気に入ったら 1 クリック認証（GitHub / Google・クレカ不要）で月 3,000 回へ拡張可能: https://nanovec.dev/
 - **ライセンス**: MIT License ([LICENSE](./LICENSE))

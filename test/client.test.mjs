@@ -337,7 +337,7 @@ test("MCP stdio client defaults to core (4 tools), supports 410 resync, local to
 
     await waitForCount(5);
 
-    assert.equal(responses[0].result.serverInfo.version, "0.9.2");
+    assert.equal(responses[0].result.serverInfo.version, "0.9.3");
     assert.equal(responses[1].result.tools.length, 4);
 
     const searchPayload = JSON.parse(responses[2].result.content[0].text);

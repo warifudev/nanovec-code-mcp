@@ -4,7 +4,7 @@ import { scanWorkspace } from "./scanner.mjs";
 const SYNC_DEBOUNCE_MS = 2000;
 const MAX_BATCH_BYTES = 6 * 1024 * 1024;
 
-export const DEFAULT_API_URL = "https://nanovec.tail9c27a8.ts.net";
+export const DEFAULT_API_URL = "https://nanovec.dev";
 
 export class CloudClient {
   constructor({ apiUrl, apiKey }) {

@@ -1,6 +1,6 @@
 {
   "name": "nanovec-mcp",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "description": "Zero-dependency MCP client for NanoVec Code Cloud — pre-edit impact analysis, call graphs, and JP/EN code search with local secret scanning",
   "type": "module",
   "bin": {
