@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import { loadSavedApiKey, saveApiKey } from "./credentials.mjs";
+import { CLIENT_VERSION } from "./mcp_stdio.mjs";
 import { initAgentRules } from "./rules_init.mjs";
 
 export const VALID_SETUP_CLIENTS = new Set(["auto", "claude", "cursor", "opencode", "codex", "antigravity"]);
@@ -9,19 +11,21 @@ function normalizeSetupClient(raw) {
   return VALID_SETUP_CLIENTS.has(c) ? c : "auto";
 }
 
-function buildServerEntry({ apiKey, profile }) {
-  const args = ["-y", "nanovec-mcp@latest", "--root", "."];
+function buildPackageSpec(floating = false) {
+  return floating ? "nanovec-mcp@latest" : `nanovec-mcp@${CLIENT_VERSION}`;
+}
+
+function buildServerEntry({ profile, floating = false }) {
+  // Never write plaintext API keys into git-trackable project MCP configs!
+  // Keys are stored strictly outside the repo in ~/.nanovec/credentials.json (0600) or NANOVEC_API_KEY env.
+  const args = ["-y", buildPackageSpec(floating), "--root", "."];
   if (profile === "full") {
     args.push("--profile", "full");
   }
-  const entry = {
+  return {
     command: "npx",
     args,
   };
-  if (apiKey && String(apiKey).trim()) {
-    entry.env = { NANOVEC_API_KEY: String(apiKey).trim() };
-  }
-  return entry;
 }
 
 function upsertJsonMcpConfig(absPath, rootKey, serverName, serverObj, { dryRun = false, extraRoot = {} } = {}) {
@@ -67,27 +71,24 @@ function upsertJsonMcpConfig(absPath, rootKey, serverName, serverObj, { dryRun =
   };
 }
 
-function upsertCodexToml(absPath, { apiKey, profile, dryRun = false }) {
+function upsertCodexToml(absPath, { profile, floating = false, dryRun = false }) {
   const exists = fs.existsSync(absPath);
   const prev = exists ? fs.readFileSync(absPath, "utf8") : "";
   const markerStart = "# nanovec-code:start";
   const markerEnd = "# nanovec-code:end";
 
+  const pkgSpec = buildPackageSpec(floating);
   const args = profile === "full"
-    ? '["-y", "nanovec-mcp@latest", "--root", ".", "--profile", "full"]'
-    : '["-y", "nanovec-mcp@latest", "--root", "."]';
+    ? `["-y", "${pkgSpec}", "--root", ".", "--profile", "full"]`
+    : `["-y", "${pkgSpec}", "--root", "."]`;
 
-  const blockLines = [
+  const block = [
     markerStart,
     "[mcp_servers.nanovec-code]",
     'command = "npx"',
     `args = ${args}`,
-  ];
-  if (apiKey && String(apiKey).trim()) {
-    blockLines.push("", "[mcp_servers.nanovec-code.env]", `NANOVEC_API_KEY = "${String(apiKey).trim()}"`);
-  }
-  blockLines.push(markerEnd);
-  const block = blockLines.join("\n");
+    markerEnd,
+  ].join("\n");
 
   let next;
   let status;
@@ -111,16 +112,25 @@ function upsertCodexToml(absPath, { apiKey, profile, dryRun = false }) {
   return { path: absPath, status };
 }
 
-export function runSetupWizard(rootDir, { client = "auto", apiKey = "", profile = "core", dryRun = false } = {}) {
+export function runSetupWizard(
+  rootDir,
+  { client = "auto", apiKey = "", profile = "core", floating = false, configDir = "", dryRun = false } = {}
+) {
   const canonRoot = fs.realpathSync(rootDir);
   const normClient = normalizeSetupClient(client);
   const cleanKey = String(apiKey || "").trim();
-  const mode = cleanKey ? "api_key" : "guest_trial";
+
+  let credentials = null;
+  if (cleanKey) {
+    credentials = saveApiKey(cleanKey, { configDir, dryRun });
+  }
+  const hasKey = Boolean(cleanKey || loadSavedApiKey({ configDir }));
+  const mode = hasKey ? "api_key" : "guest_trial";
 
   const configChanges = [];
-  const stdEntry = buildServerEntry({ apiKey: cleanKey, profile });
+  const stdEntry = buildServerEntry({ profile, floating });
 
-  // Detect which project-scoped MCP config(s) to write
+  // Detect which project-scoped MCP config(s) to write (always 0 secrets inside project files)
   const targets = [];
   if (normClient === "auto") {
     if (fs.existsSync(path.join(canonRoot, ".cursor"))) {
@@ -132,7 +142,6 @@ export function runSetupWizard(rootDir, { client = "auto", apiKey = "", profile 
     if (fs.existsSync(path.join(canonRoot, ".codex"))) {
       targets.push("codex");
     }
-    // Always ensure standard project .mcp.json (Claude Code / MCP-compatible tools)
     targets.push("claude");
   } else {
     targets.push(normClient);
@@ -155,9 +164,6 @@ export function runSetupWizard(rootDir, { client = "auto", apiKey = "", profile 
         command: ["npx", ...stdEntry.args],
         enabled: true,
       };
-      if (cleanKey) {
-        ocEntry.environment = { NANOVEC_API_KEY: cleanKey };
-      }
       configChanges.push(
         upsertJsonMcpConfig(path.join(canonRoot, "opencode.json"), "mcp", "nanovec-code", ocEntry, {
           dryRun,
@@ -167,13 +173,12 @@ export function runSetupWizard(rootDir, { client = "auto", apiKey = "", profile 
     } else if (t === "codex") {
       configChanges.push(
         upsertCodexToml(path.join(canonRoot, ".codex", "config.toml"), {
-          apiKey: cleanKey,
           profile,
+          floating,
           dryRun,
         })
       );
     } else {
-      // claude / antigravity project-level .mcp.json
       configChanges.push(
         upsertJsonMcpConfig(path.join(canonRoot, ".mcp.json"), "mcpServers", "nanovec-code", stdEntry, {
           dryRun,
@@ -182,7 +187,6 @@ export function runSetupWizard(rootDir, { client = "auto", apiKey = "", profile 
     }
   }
 
-  // Also append/update concise .md rules so the AI agent actually uses NanoVec
   const ruleTarget = normClient === "cursor" ? "cursor" : normClient === "claude" ? "claude" : "auto";
   const rulesRes = initAgentRules(canonRoot, { target: ruleTarget, dryRun });
 
@@ -190,8 +194,10 @@ export function runSetupWizard(rootDir, { client = "auto", apiKey = "", profile 
     root: canonRoot,
     client: normClient,
     profile,
+    packageSpec: buildPackageSpec(floating),
     mode,
     dryRun,
+    credentials,
     configs: configChanges,
     rules: rulesRes.files,
   };

@@ -337,7 +337,7 @@ test("MCP stdio client defaults to core (4 tools), supports 410 resync, local to
 
     await waitForCount(5);
 
-    assert.equal(responses[0].result.serverInfo.version, "0.9.3");
+    assert.equal(responses[0].result.serverInfo.version, "0.9.4");
     assert.equal(responses[1].result.tools.length, 4);
 
     const searchPayload = JSON.parse(responses[2].result.content[0].text);
@@ -372,31 +372,44 @@ test("MCP stdio client defaults to core (4 tools), supports 410 resync, local to
   }
 });
 
-test("setup wizard configures keyless guest MCP + rules idempotently and preserves existing servers", async () => {
+test("setup wizard pins version, stores key outside repo in 0600 credentials.json, and strips plaintext keys", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nanovec_setup_test_"));
+  const cfgDir = fs.mkdtempSync(path.join(os.tmpdir(), "nanovec_cfg_test_"));
+  const env = { ...process.env, NANOVEC_CONFIG_DIR: cfgDir };
+  delete env.NANOVEC_API_KEY;
   try {
-    // Existing .mcp.json with another server must be preserved
+    // Existing .mcp.json with another server + legacy plaintext key must preserve other server and remove plaintext key
     fs.writeFileSync(
       path.join(tmp, ".mcp.json"),
-      JSON.stringify({ mcpServers: { other: { command: "echo", args: ["ok"] } } }, null, 2) + "\n"
+      JSON.stringify(
+        {
+          mcpServers: {
+            other: { command: "echo", args: ["ok"] },
+            "nanovec-code": { command: "npx", args: ["-y", "nanovec-mcp@latest"], env: { NANOVEC_API_KEY: "nv_live_old_leak" } },
+          },
+        },
+        null,
+        2
+      ) + "\n"
     );
 
     // 1. Dry-run writes nothing
     const { stdout: dryOut } = await execFileAsync(
       process.execPath,
       [BIN_PATH, "setup", "--root", tmp, "--dry-run", "--json"],
-      { encoding: "utf8" }
+      { encoding: "utf8", env }
     );
     const dryJson = JSON.parse(dryOut);
     assert.equal(dryJson.mode, "guest_trial");
+    assert.equal(dryJson.packageSpec, "nanovec-mcp@0.9.4");
     assert.equal(dryJson.configs[0].status, "would_update");
     assert.ok(!fs.existsSync(path.join(tmp, "AGENTS.md")));
 
-    // 2. Real run (keyless guest mode)
+    // 2. Real run (keyless guest mode) pins version and strips old plaintext key
     const { stdout: runOut } = await execFileAsync(
       process.execPath,
       [BIN_PATH, "setup", "--root", tmp, "--json"],
-      { encoding: "utf8" }
+      { encoding: "utf8", env }
     );
     const runJson = JSON.parse(runOut);
     assert.equal(runJson.mode, "guest_trial");
@@ -405,20 +418,78 @@ test("setup wizard configures keyless guest MCP + rules idempotently and preserv
     const mcpDoc = JSON.parse(fs.readFileSync(path.join(tmp, ".mcp.json"), "utf8"));
     assert.deepEqual(mcpDoc.mcpServers.other, { command: "echo", args: ["ok"] });
     assert.equal(mcpDoc.mcpServers["nanovec-code"].command, "npx");
+    assert.equal(mcpDoc.mcpServers["nanovec-code"].args[1], "nanovec-mcp@0.9.4");
     assert.equal(mcpDoc.mcpServers["nanovec-code"].env, undefined);
     assert.ok(fs.readFileSync(path.join(tmp, "AGENTS.md"), "utf8").includes("nanovec-code:start"));
 
-    // 3. Re-run with --key upgrades config cleanly and stays idempotent on rules
+    // 3. Re-run with --key stores key ONLY in user credentials.json (NEVER in .mcp.json)
     const { stdout: keyOut } = await execFileAsync(
       process.execPath,
-      [BIN_PATH, "setup", "--root", tmp, "--key", "nv_live_demo123", "--json"],
-      { encoding: "utf8" }
+      [BIN_PATH, "setup", "--root", tmp, "--key", "nv_live_demo1234567890", "--json"],
+      { encoding: "utf8", env }
     );
     const keyJson = JSON.parse(keyOut);
     assert.equal(keyJson.mode, "api_key");
-    const mcpDoc2 = JSON.parse(fs.readFileSync(path.join(tmp, ".mcp.json"), "utf8"));
-    assert.equal(mcpDoc2.mcpServers["nanovec-code"].env.NANOVEC_API_KEY, "nv_live_demo123");
+    assert.equal(keyJson.credentials.status, "created");
+    const savedCred = JSON.parse(fs.readFileSync(path.join(cfgDir, "credentials.json"), "utf8"));
+    assert.equal(savedCred.apiKey, "nv_live_demo1234567890");
+    const mcpRaw = fs.readFileSync(path.join(tmp, ".mcp.json"), "utf8");
+    assert.ok(!mcpRaw.includes("nv_live_demo1234567890"), ".mcp.json must never contain plaintext API key");
     assert.equal(keyJson.rules[0].status, "unchanged");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(cfgDir, { recursive: true, force: true });
+  }
+});
+
+test("scanner blocks network device CLI configs, kubeconfig, tfstate, scripts, and token= while allowing i18n and normal code", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nanovec_sec_audit_"));
+  try {
+    // 1. Network device CLI configs (.cfg, .txt, extensionless)
+    fs.writeFileSync(path.join(tmp, "router.cfg"), "administrator password plain SuperSecret99\n");
+    fs.writeFileSync(path.join(tmp, "vpn.txt"), "ike preshared-key 10.0.0.1 text VpnSharedKey2026\n");
+    fs.writeFileSync(path.join(tmp, "switch_conf"), "snmp-server community ProdReadOnly99 RO\n");
+    fs.writeFileSync(path.join(tmp, "core.cfg"), "enable secret 5 $1$abcd$efghijkl123456\n");
+
+    // 2. Infra / script / app configs
+    fs.writeFileSync(path.join(tmp, "kubeconfig"), "apiVersion: v1\nkind: Config\n");
+    fs.mkdirSync(path.join(tmp, ".kube"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, ".kube", "config"), "apiVersion: v1\n");
+    fs.writeFileSync(path.join(tmp, "terraform.tfstate"), '{"version": 4}\n');
+    fs.writeFileSync(path.join(tmp, "deploy.sh"), '#!/bin/bash\nexport API_TOKEN="prod_deploy_token_9988"\n');
+    fs.writeFileSync(path.join(tmp, "settings.py"), 'DEBUG = False\nSECRET_KEY = "prod-django-key-99887766"\n');
+    fs.writeFileSync(path.join(tmp, "app.toml"), '[auth]\ntoken = "live_toml_token_998877"\n');
+
+    // 3. Benign i18n & normal source files MUST NOT be falsely blocked
+    fs.mkdirSync(path.join(tmp, "locales"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "locales", "en.yml"), "login:\n  password: Password\n  secret: Secret\n");
+    fs.writeFileSync(path.join(tmp, "en.yml"), "password: Password\n");
+    fs.mkdirSync(path.join(tmp, "src"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "src", "auth.py"), 'import os\nSECRET_KEY = os.environ["SECRET_KEY"]\npassword = user.password\n');
+    fs.writeFileSync(path.join(tmp, "src", "app.ts"), "export function getAuth(token: string) { return token.trim(); }\n");
+
+    const res = scanWorkspace(tmp);
+
+    // Every secret file must be blocked
+    for (const bad of [
+      "router.cfg",
+      "vpn.txt",
+      "switch_conf",
+      "core.cfg",
+      "kubeconfig",
+      ".kube/config",
+      "terraform.tfstate",
+      "deploy.sh",
+      "settings.py",
+      "app.toml",
+    ]) {
+      assert.ok(!res.files.has(bad), `Expected secret file to be blocked: ${bad}`);
+    }
+
+    // Every benign file must be included (0 false positives)
+    for (const ok of ["locales/en.yml", "en.yml", "src/auth.py", "src/app.ts"]) {
+      assert.ok(res.files.has(ok), `Expected benign file NOT to be blocked: ${ok}`);
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

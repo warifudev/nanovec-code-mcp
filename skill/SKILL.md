@@ -32,5 +32,5 @@ Use this workflow whenever the `nanovec-code` MCP server (`nanovec-mcp`) is conn
 
 ## Security Boundaries
 
-- Client-side filename + content secret scanning, nested `.gitignore`, and `.nanovecignore` block secrets locally before upload.
-- Keep API keys out of git-tracked files and prompt logs.
+- Client-side path + content + network-device CLI secret scanning (`kubeconfig`, `*.tfstate*`, Cisco/IX CLI syntax, scripts/configs), nested `.gitignore`, and `.nanovecignore` block secrets locally before upload.
+- `setup --key` saves API keys strictly outside git repositories in `~/.nanovec/credentials.json` (`0600`) and pins the MCP client version (`nanovec-mcp@0.9.4`). Never commit API keys into git-tracked files or prompt logs.

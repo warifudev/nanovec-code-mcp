@@ -34,7 +34,10 @@ const BINARY_EXTS = new Set([
   ".mp3", ".mp4", ".wav", ".ogg", ".webm", ".woff", ".woff2", ".ttf", ".eot",
 ]);
 const CONFIG_EXTS = new Set([
-  ".cfg", ".conf", ".ini", ".yaml", ".yml", ".toml", ".json", ".properties", ".hcl", ".tfvars",
+  ".cfg", ".conf", ".ini", ".yaml", ".yml", ".toml", ".json", ".properties", ".hcl", ".tfvars", "",
+]);
+const SCRIPT_SECRET_EXTS = new Set([
+  ".sh", ".bash", ".zsh", ".ps1", ".py", ".rb", ".php",
 ]);
 
 const utf8FatalDecoder = new TextDecoder("utf-8", { fatal: true });
@@ -56,11 +59,74 @@ const HIGH_CONFIDENCE_SECRET_PATTERNS = [
   },
 ];
 
+// Extension-agnostic network device CLI patterns (Cisco IOS / NEC IX / Juniper / VyOS)
+const NETWORK_CLI_SECRET_PATTERNS = [
+  {
+    reason: "network_cli_password",
+    re: /^\s*(?:set\s+)?(?:[a-z0-9_./-]+\s+){0,4}password\s+(?:plain|cipher|encrypted|md5|sha\d*|0|5|7|8|9)\s+([^\s#;!]{4,})/i,
+  },
+  {
+    reason: "network_cli_ike_psk",
+    re: /^\s*ike\s+preshared-key\b.*?\b(?:text|key|encrypted|hex|ascii)\s+([^\s#;!]{4,})/i,
+  },
+  {
+    reason: "network_cli_preshared_key",
+    re: /^\s*(?:pre-?shared-?key|preshared-?key)\s+(?:(?:text|key|ascii|hex|plain|cipher|encrypted)\s+)?([^\s#;!]{4,})/i,
+  },
+  {
+    reason: "network_cli_snmp_community",
+    re: /^\s*snmp-server\s+community\s+([^\s#;!]{3,})/i,
+  },
+  {
+    reason: "network_cli_enable_secret",
+    re: /^\s*enable\s+(?:secret|password)\s+(?:(?:0|5|7|8|9|plain|cipher|encrypted|level\s+\d+)\s+)*([^\s#;!]{4,})/i,
+  },
+  {
+    reason: "network_cli_username_secret",
+    re: /^\s*username\s+\S+\s+.*?\b(?:secret|password)\s+(?:(?:0|5|7|8|9|plain|cipher|encrypted)\s+)*([^\s#;!]{4,})/i,
+  },
+];
+
 const PLACEHOLDER_RE =
-  /(your[_-]?|example|changeme|placeholder|replace[_-]?me|dummy|sample|test[_-]?key|xxxx|^\*+$|^<.+>$|\$\{|\{\{|process\.env)/i;
+  /(your[_-]?|example|changeme|placeholder|replace[_-]?me|dummy|sample|test[_-]?key|xxxx|^\*+$|^<.+>$|\$\{|\{\{|process\.env|os\.environ|os\.getenv)/i;
+
+const NON_SECRET_LITERALS = new Set([
+  "true", "false", "null", "none", "disabled", "enabled", "required", "optional",
+  "password", "passwd", "secret", "token", "apikey", "api_key", "string", "integer",
+  "boolean", "undefined", "default", "bearer", "basic", "oauth2", "anonymous",
+]);
 
 const CONFIG_SECRET_LINE_RE =
-  /^\s*["']?(?:[a-z0-9_.-]*(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret))["']?\s*[:=]\s*["']?([^"'\s#;,]{8,})["']?/i;
+  /^\s*(?:export\s+)?["']?([a-z0-9_.-]*(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|api[_-]?token|bearer[_-]?token|private[_-]?key|client[_-]?secret|signing[_-]?key|encryption[_-]?key|master[_-]?key)|token)["']?\s*[:=]\s*(?!=)["']?([^"'\s#;,]{8,})["']?/i;
+
+const SCRIPT_QUOTED_SECRET_RE =
+  /^\s*(?:export\s+)?([a-z0-9_]*(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|api[_-]?token|private[_-]?key|client[_-]?secret|secret[_-]?key)|token)\s*=\s*(?!=)(?:(["'])([^"'\r\n]{8,})\2|([^\s#;,$"'()[\]{}]{8,}))/i;
+
+function isLocaleFilePath(relPath) {
+  const low = String(relPath || "").replace(/\\/g, "/").toLowerCase();
+  if (/(?:^|\/)(?:i18n|locales?|lang|languages|translations?)\//.test(low)) {
+    return true;
+  }
+  const base = low.split("/").pop() || low;
+  if (/^[a-z]{2}(?:[_-][a-z]{2,4})?\.(?:ya?ml|json|toml|po|properties)$/.test(base)) {
+    return true;
+  }
+  if (/^messages(?:[_-][a-z]{2}(?:[_-][a-z]{2,4})?)?\.properties$/.test(base)) {
+    return true;
+  }
+  return false;
+}
+
+function isBenignConfigValue(keyName, val) {
+  const lowVal = val.toLowerCase();
+  const lowKey = String(keyName || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const cleanVal = lowVal.replace(/[^a-z0-9]/g, "");
+  if (NON_SECRET_LITERALS.has(lowVal)) return true;
+  if (lowKey && cleanVal === lowKey) return true;
+  if (PLACEHOLDER_RE.test(val)) return true;
+  if (val.startsWith("$") || val.startsWith("env.")) return true;
+  return false;
+}
 
 export function computeWorkspaceId(canonRoot) {
   const digest = crypto.createHash("sha256").update(canonRoot, "utf8").digest("hex");
@@ -70,6 +136,9 @@ export function computeWorkspaceId(canonRoot) {
 export function isBlockedSecretPath(relPath) {
   const low = relPath.replace(/\\/g, "/").toLowerCase();
   const base = low.split("/").pop() || low;
+  if (low === ".kube/config" || low.endsWith("/.kube/config")) {
+    return true;
+  }
   if (
     base === ".env" ||
     base.startsWith(".env.") ||
@@ -77,6 +146,9 @@ export function isBlockedSecretPath(relPath) {
     base === ".netrc" ||
     base === ".pypirc" ||
     base === ".htpasswd" ||
+    base === "kubeconfig" ||
+    base.startsWith("kubeconfig.") ||
+    base.endsWith(".kubeconfig") ||
     base === "id_rsa" ||
     base === "id_ed25519" ||
     base === "id_ecdsa" ||
@@ -90,7 +162,12 @@ export function isBlockedSecretPath(relPath) {
     base.endsWith(".p12") ||
     base.endsWith(".pfx") ||
     base.endsWith(".jks") ||
-    base.endsWith(".tfvars")
+    base.endsWith(".kdbx") ||
+    base.endsWith(".ovpn") ||
+    base.endsWith(".jwk") ||
+    base.endsWith(".tfvars") ||
+    base.endsWith(".tfstate") ||
+    base.includes(".tfstate.")
   ) {
     return true;
   }
@@ -120,20 +197,68 @@ export function detectSecretContent(text, relPath = "") {
     }
   }
 
-  // Extra strict check on config files (.cfg/.conf/.ini/.yaml/.toml/.json/.properties)
+  const lines = text.split(/\r?\n/);
+
+  // Extension-agnostic network device CLI config secret check (Cisco / NEC IX / Juniper)
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("!") || trimmed.startsWith("#") || trimmed.startsWith("//")) {
+      continue;
+    }
+    for (const pat of NETWORK_CLI_SECRET_PATTERNS) {
+      const m = pat.re.exec(line);
+      if (m) {
+        const val = m[1].trim();
+        if (!PLACEHOLDER_RE.test(val) && !NON_SECRET_LITERALS.has(val.toLowerCase())) {
+          return pat.reason;
+        }
+      }
+    }
+  }
+
+  // Skip generic key=value heuristics on i18n/locale dictionaries (e.g. en.yml `password: Password`)
+  // High-confidence patterns (AWS/GitHub/Stripe/PEM/DB-URL/nv_live) above STILL run on locale files.
+  if (isLocaleFilePath(relPath)) {
+    return null;
+  }
+
   const ext = path.extname(relPath).toLowerCase();
+
+  // Config files (.cfg/.conf/.ini/.yaml/.toml/.json/.properties/.hcl or extensionless)
   if (CONFIG_EXTS.has(ext)) {
-    const lines = text.split(/\r?\n/);
     for (const line of lines) {
       const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith(";") || trimmed.startsWith("//")) {
+      if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith(";") || trimmed.startsWith("//") || trimmed.startsWith("!")) {
         continue;
       }
       const m = CONFIG_SECRET_LINE_RE.exec(line);
       if (m) {
-        const val = m[1].trim();
-        if (val.length >= 8 && !PLACEHOLDER_RE.test(val) && !/^(true|false|null|none|disabled)$/i.test(val)) {
+        const keyName = m[1];
+        const val = m[2].trim();
+        if (val.length >= 8 && !isBenignConfigValue(keyName, val)) {
           return "config_secret_assignment";
+        }
+      }
+    }
+  } else if (SCRIPT_SECRET_EXTS.has(ext)) {
+    // Shell / Python / Ruby / PHP / PowerShell literal secret assignments (e.g. settings.py, deploy.sh)
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//")) {
+        continue;
+      }
+      const m = SCRIPT_QUOTED_SECRET_RE.exec(line);
+      if (m) {
+        const keyName = m[1];
+        const quotedVal = m[3];
+        const unquotedVal = m[4];
+        // For non-shell scripts (.py/.rb/.php), require quoted string literal so code expressions aren't falsely flagged
+        if (quotedVal === undefined && ![".sh", ".bash", ".zsh"].includes(ext)) {
+          continue;
+        }
+        const val = (quotedVal !== undefined ? quotedVal : unquotedVal || "").trim();
+        if (val.length >= 8 && !/\s/.test(val) && !isBenignConfigValue(keyName, val)) {
+          return "script_secret_assignment";
         }
       }
     }

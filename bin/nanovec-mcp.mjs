@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { CloudClient, DEFAULT_API_URL } from "../src/cloud_client.mjs";
+import { resolveApiKey } from "../src/credentials.mjs";
 import { CLIENT_VERSION, McpSession, normalizeProfile, serveStdio } from "../src/mcp_stdio.mjs";
 import { initAgentRules } from "../src/rules_init.mjs";
 import { scanWorkspace } from "../src/scanner.mjs";
@@ -11,7 +12,7 @@ function printHelp() {
       `nanovec-mcp v${CLIENT_VERSION} — Zero-dependency MCP client for NanoVec Code Cloud`,
       "",
       "Usage:",
-      "  nanovec-mcp setup [--root DIR] [--client auto|claude|cursor|opencode|codex|antigravity] [--key KEY] [--dry-run]",
+      "  nanovec-mcp setup [--root DIR] [--client auto|claude|cursor|opencode|codex|antigravity] [--key KEY] [--floating] [--dry-run]",
       "  nanovec-mcp [--root DIR] [--profile core|full] [--api-url URL] [--api-key KEY]",
       "  nanovec-mcp --dry-run [--root DIR] [--json]",
       "  nanovec-mcp init-rules [--root DIR] [--target auto|agents|claude|cursor|all] [--dry-run]",
@@ -21,10 +22,11 @@ function printHelp() {
       "  --root DIR        Workspace root directory (default: current directory or NANOVEC_ROOT)",
       "  --client NAME     For setup: auto (default), claude, cursor, opencode, codex, or antigravity",
       "  --profile NAME    Tool schema profile: core (4 tools, default) or full (16 tools)",
+      "  --floating        For setup: write nanovec-mcp@latest instead of pinning current version",
       "  --dry-run         Preview actions/files with 0 writes and 0 network calls",
       "  --target TARGET   For init-rules: auto (default), agents, claude, cursor, or all",
       "  --api-url URL     Cloud endpoint URL (default: NANOVEC_API_URL or built-in endpoint)",
-      "  --api-key, --key  NanoVec API key (optional: omit for 100 calls/mo keyless guest trial)",
+      "  --api-key, --key  NanoVec API key (saved to ~/.nanovec/credentials.json; never written to repo)",
       "  --json            Output JSON for setup, --dry-run, or stats",
       "  -v, --version     Show client version",
       "  -h, --help        Show this help",
@@ -44,9 +46,10 @@ function parseArgs(argv) {
 
   let root = process.env.NANOVEC_ROOT || process.cwd();
   let apiUrl = process.env.NANOVEC_API_URL || DEFAULT_API_URL;
-  let apiKey = process.env.NANOVEC_API_KEY || "";
+  let explicitKey = "";
   let profile = process.env.NANOVEC_PROFILE || "core";
   let client = "auto";
+  let floating = false;
   let dryRun = false;
   let jsonOut = false;
   let target = "auto";
@@ -60,13 +63,15 @@ function parseArgs(argv) {
     } else if (a === "--api-url" && argv[i + 1]) {
       apiUrl = argv[++i];
     } else if ((a === "--api-key" || a === "--key") && argv[i + 1]) {
-      apiKey = argv[++i];
+      explicitKey = argv[++i];
     } else if (a === "--profile" && argv[i + 1]) {
       profile = argv[++i];
     } else if (a === "--client" && argv[i + 1]) {
       client = argv[++i];
     } else if (a === "--target" && argv[i + 1]) {
       target = argv[++i];
+    } else if (a === "--floating") {
+      floating = true;
     } else if (a === "--dry-run") {
       dryRun = true;
     } else if (a === "--json") {
@@ -78,13 +83,17 @@ function parseArgs(argv) {
     }
   }
 
+  const apiKey = resolveApiKey({ explicitKey });
+
   return {
     command,
     root,
     apiUrl,
+    explicitKey,
     apiKey,
     profile: normalizeProfile(profile),
     client,
+    floating,
     dryRun,
     jsonOut,
     target,
@@ -114,20 +123,24 @@ if (opts.showVersion) {
 if (opts.command === "setup") {
   const res = runSetupWizard(opts.root, {
     client: opts.client,
-    apiKey: opts.apiKey,
+    apiKey: opts.explicitKey || process.env.NANOVEC_API_KEY || "",
     profile: opts.profile,
+    floating: opts.floating,
     dryRun: opts.dryRun,
   });
   if (opts.jsonOut) {
     process.stdout.write(JSON.stringify(res, null, 2) + "\n");
   } else {
     process.stdout.write(
-      `[nanovec-mcp v${CLIENT_VERSION}] setup (root=${res.root}, client=${res.client}, profile=${res.profile}${res.dryRun ? ", dry-run" : ""})\n`
+      `[nanovec-mcp v${CLIENT_VERSION}] setup (root=${res.root}, client=${res.client}, profile=${res.profile}, pkg=${res.packageSpec}${res.dryRun ? ", dry-run" : ""})\n`
     );
     process.stdout.write(
-      `  Mode : ${res.mode === "api_key" ? "API Key configured" : "Keyless Guest Trial (100 free calls/month, no signup required)"}\n`
+      `  Mode : ${res.mode === "api_key" ? "API Key configured (stored outside repo in user credentials)" : "Keyless Guest Trial (100 free calls/month, no signup required)"}\n`
     );
-    process.stdout.write("  MCP Config:\n");
+    if (res.credentials) {
+      process.stdout.write(`  Credentials (0600, NOT git-tracked):\n    - ${res.credentials.path}: ${res.credentials.status}\n`);
+    }
+    process.stdout.write("  MCP Config (0 plaintext keys written):\n");
     for (const c of res.configs) {
       process.stdout.write(`    - ${c.path}: ${c.status}${c.error ? ` (${c.error})` : ""}\n`);
     }
@@ -142,7 +155,7 @@ if (opts.command === "setup") {
           "Done! Reload your AI coding client (Claude Code / Cursor / Antigravity / Codex / OpenCode).",
           res.mode === "guest_trial"
             ? `Enjoy 100 free calls/month immediately. When ready for 3,000 FREE calls/month (1-click GitHub/Google): ${opts.apiUrl}/#pricing`
-            : `Check your saved tokens anytime: npx -y nanovec-mcp@latest stats`,
+            : `Check your saved tokens anytime: npx -y nanovec-mcp@${CLIENT_VERSION} stats`,
         ].join("\n") + "\n"
       );
     }

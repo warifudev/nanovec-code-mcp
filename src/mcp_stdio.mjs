@@ -3,7 +3,7 @@ import path from "node:path";
 import { CloudClient } from "./cloud_client.mjs";
 import { localCodeCheck, localReadRange } from "./local_tools.mjs";
 
-export const CLIENT_VERSION = "0.9.3";
+export const CLIENT_VERSION = "0.9.4";
 const MCP_PROTOCOL_VERSION = "2024-11-05";
 
 export const CORE_TOOL_NAMES = new Set([
