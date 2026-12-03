@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { loadSavedApiKey, saveApiKey } from "./credentials.mjs";
 import { CLIENT_VERSION } from "./mcp_stdio.mjs";
@@ -15,10 +16,10 @@ function buildPackageSpec(floating = false) {
   return floating ? "nanovec-mcp@latest" : `nanovec-mcp@${CLIENT_VERSION}`;
 }
 
-function buildServerEntry({ profile, floating = false }) {
+function buildServerEntry({ profile, floating = false, rootArg = "." }) {
   // Never write plaintext API keys into git-trackable project MCP configs!
   // Keys are stored strictly outside the repo in ~/.nanovec/credentials.json (0600) or NANOVEC_API_KEY env.
-  const args = ["-y", buildPackageSpec(floating), "--root", "."];
+  const args = ["-y", buildPackageSpec(floating), "--root", rootArg];
   if (profile === "full") {
     args.push("--profile", "full");
   }
@@ -26,6 +27,12 @@ function buildServerEntry({ profile, floating = false }) {
     command: "npx",
     args,
   };
+}
+
+export function getAntigravityMcpConfigPath(overridePath = "") {
+  const clean = String(overridePath || process.env.NANOVEC_ANTIGRAVITY_MCP_CONFIG || "").trim();
+  if (clean) return clean;
+  return path.join(os.homedir(), ".gemini", "antigravity", "mcp_config.json");
 }
 
 function upsertJsonMcpConfig(absPath, rootKey, serverName, serverObj, { dryRun = false, extraRoot = {} } = {}) {
@@ -114,7 +121,15 @@ function upsertCodexToml(absPath, { profile, floating = false, dryRun = false })
 
 export function runSetupWizard(
   rootDir,
-  { client = "auto", apiKey = "", profile = "core", floating = false, configDir = "", dryRun = false } = {}
+  {
+    client = "auto",
+    apiKey = "",
+    profile = "core",
+    floating = false,
+    configDir = "",
+    antigravityConfigPath = "",
+    dryRun = false,
+  } = {}
 ) {
   const canonRoot = fs.realpathSync(rootDir);
   const normClient = normalizeSetupClient(client);
@@ -128,9 +143,10 @@ export function runSetupWizard(
   const mode = hasKey ? "api_key" : "guest_trial";
 
   const configChanges = [];
-  const stdEntry = buildServerEntry({ profile, floating });
+  const stdEntry = buildServerEntry({ profile, floating, rootArg: "." });
+  const agEntry = buildServerEntry({ profile, floating, rootArg: canonRoot });
 
-  // Detect which project-scoped MCP config(s) to write (always 0 secrets inside project files)
+  // Detect which MCP config(s) to write (always 0 secrets inside project files)
   const targets = [];
   if (normClient === "auto") {
     if (fs.existsSync(path.join(canonRoot, ".cursor"))) {
@@ -155,6 +171,13 @@ export function runSetupWizard(
     if (t === "cursor") {
       configChanges.push(
         upsertJsonMcpConfig(path.join(canonRoot, ".cursor", "mcp.json"), "mcpServers", "nanovec-code", stdEntry, {
+          dryRun,
+        })
+      );
+    } else if (t === "antigravity") {
+      const agPath = getAntigravityMcpConfigPath(antigravityConfigPath);
+      configChanges.push(
+        upsertJsonMcpConfig(agPath, "mcpServers", "nanovec-code", agEntry, {
           dryRun,
         })
       );

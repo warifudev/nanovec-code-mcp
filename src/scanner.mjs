@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const MAX_FILE_BYTES = 512 * 1024;
@@ -33,12 +34,21 @@ const BINARY_EXTS = new Set([
   ".nvrs", ".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3",
   ".mp3", ".mp4", ".wav", ".ogg", ".webm", ".woff", ".woff2", ".ttf", ".eot",
 ]);
+const CODE_SOURCE_EXTS = new Set([
+  ".rs", ".go", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".jsx",
+  ".py", ".rb", ".java", ".kt", ".cs", ".c", ".cc", ".cpp", ".h", ".hpp",
+  ".php", ".swift", ".scala", ".lua", ".md", ".rst",
+]);
 const CONFIG_EXTS = new Set([
   ".cfg", ".conf", ".ini", ".yaml", ".yml", ".toml", ".json", ".properties", ".hcl", ".tfvars", "",
 ]);
 const SCRIPT_SECRET_EXTS = new Set([
-  ".sh", ".bash", ".zsh", ".ps1", ".py", ".rb", ".php",
+  ".sh", ".bash", ".zsh", ".ps1", ".py", ".rb", ".php", ".envrc",
 ]);
+const CODE_HARDCODED_SECRET_EXTS = new Set([
+  ".js", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".rs", ".java", ".cs", ".kt", ".swift",
+]);
+const XML_CONFIG_EXTS = new Set([".xml", ".config"]);
 
 const utf8FatalDecoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -53,13 +63,23 @@ const HIGH_CONFIDENCE_SECRET_PATTERNS = [
   { reason: "google_api_key", re: /\bAIza[0-9A-Za-z_-]{35}\b/ },
   { reason: "openai_or_anthropic_key", re: /\bsk-(?:proj-|ant-api\d+-)[A-Za-z0-9_-]{20,}\b/ },
   { reason: "openai_legacy_key", re: /\bsk-[A-Za-z0-9]{32,}\b/ },
+  { reason: "npm_token", re: /\bnpm_[A-Za-z0-9]{30,}\b/ },
+  { reason: "huggingface_token", re: /\bhf_[A-Za-z0-9]{20,}\b/ },
+  { reason: "pypi_token", re: /\bpypi-[A-Za-z0-9_-]{20,}\b/ },
+  { reason: "sendgrid_key", re: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/ },
+  { reason: "age_secret_key", re: /\bAGE-SECRET-KEY-1[0-9A-Z]{20,}\b/ },
+  { reason: "jwt_token", re: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ },
+  {
+    reason: "gcp_service_account",
+    re: /"type"\s*:\s*"service_account"[\s\S]{0,1200}"private_key_id"\s*:\s*"[a-f0-9]{16,}"/i,
+  },
   {
     reason: "db_connection_password",
     re: /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?):\/\/[^/\s:@]+:[^@\s]{6,}@[^\s/]+/i,
   },
 ];
 
-// Extension-agnostic network device CLI patterns (Cisco IOS / NEC IX / Juniper / VyOS)
+// Extension-agnostic network device CLI patterns (Cisco IOS / NEC IX / Yamaha RTX / Juniper / VyOS)
 const NETWORK_CLI_SECRET_PATTERNS = [
   {
     reason: "network_cli_password",
@@ -67,7 +87,7 @@ const NETWORK_CLI_SECRET_PATTERNS = [
   },
   {
     reason: "network_cli_ike_psk",
-    re: /^\s*ike\s+preshared-key\b.*?\b(?:text|key|encrypted|hex|ascii)\s+([^\s#;!]{4,})/i,
+    re: /^\s*(?:ipsec\s+)?ike(?:v2)?\s+(?:pre-?shared-?key|preshared-?key|authentication\s+psk)\b.*?\b(?:text|key|encrypted|hex|ascii|plain|cipher)\s+([^\s#;!]{4,})/i,
   },
   {
     reason: "network_cli_preshared_key",
@@ -85,10 +105,40 @@ const NETWORK_CLI_SECRET_PATTERNS = [
     reason: "network_cli_username_secret",
     re: /^\s*username\s+\S+\s+.*?\b(?:secret|password)\s+(?:(?:0|5|7|8|9|plain|cipher|encrypted)\s+)*([^\s#;!]{4,})/i,
   },
+  {
+    reason: "yamaha_rtx_admin_password",
+    re: /^\s*(?:administrator|login)\s+password\s+([^\s#;!]{4,})/i,
+  },
+  {
+    reason: "yamaha_rtx_pp_auth",
+    re: /^\s*pp\s+auth\s+username\s+\S+\s+([^\s#;!]{4,})/i,
+  },
+  {
+    reason: "network_cli_isakmp_key",
+    re: /^\s*crypto\s+isakmp\s+key\s+(?:(?:0|6|7)\s+)?([^\s#;!]{4,})/i,
+  },
+  {
+    reason: "network_cli_aaa_key",
+    re: /^\s*(?:radius-server|tacacs-server)\b.*?\bkey\s+(?:(?:0|6|7|plain|cipher|encrypted)\s+)?([^\s#;!]{4,})/i,
+  },
+  {
+    reason: "network_cli_ppp_password",
+    re: /^\s*ppp\s+(?:chap|pap)\s+(?:sent-username\s+\S+\s+)?password\s+(?:(?:0|7|plain|cipher|encrypted)\s+)?([^\s#;!]{4,})/i,
+  },
+  {
+    reason: "network_cli_wpa_psk",
+    re: /^\s*wpa-psk\s+(?:ascii|hex)\s+(?:(?:0|7)\s+)?([^\s#;!]{6,})/i,
+  },
 ];
 
 const PLACEHOLDER_RE =
   /(your[_-]?|example|changeme|placeholder|replace[_-]?me|dummy|sample|test[_-]?key|xxxx|^\*+$|^<.+>$|\$\{|\{\{|process\.env|os\.environ|os\.getenv)/i;
+
+const UI_LABEL_PHRASE_RE =
+  /\b(?:enter your|please enter|invalid password|wrong password|forgot password|confirm password|reset password|current password|new password)\b/i;
+
+const BENIGN_KEY_SUFFIX_RE =
+  /(?:^|[_.-])(?:label|hint|message|msg|placeholder|title|error|help|desc|description|text|prompt|field|column|header|env|var|file|path|url|uri|type|format|mode|policy|rules?|min|max|length|regex|pattern|required|optional|enabled|disabled|header_name)$/i;
 
 const NON_SECRET_LITERALS = new Set([
   "true", "false", "null", "none", "disabled", "enabled", "required", "optional",
@@ -97,10 +147,16 @@ const NON_SECRET_LITERALS = new Set([
 ]);
 
 const CONFIG_SECRET_LINE_RE =
-  /^\s*(?:export\s+)?["']?([a-z0-9_.-]*(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|api[_-]?token|bearer[_-]?token|private[_-]?key|client[_-]?secret|signing[_-]?key|encryption[_-]?key|master[_-]?key)|token)["']?\s*[:=]\s*(?!=)["']?([^"'\s#;,]{8,})["']?/i;
+  /^\s*(?:export\s+)?["']?([a-z0-9_.-]*(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|api[_-]?token|bearer[_-]?token|private[_-]?key|client[_-]?secret|signing[_-]?key|encryption[_-]?key|master[_-]?key)|token)["']?\s*[:=]\s*(?!=)(?:(["'])([^"'\r\n]{6,})\2|([^"'\s#;,]{6,}))/i;
 
 const SCRIPT_QUOTED_SECRET_RE =
-  /^\s*(?:export\s+)?([a-z0-9_]*(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|api[_-]?token|private[_-]?key|client[_-]?secret|secret[_-]?key)|token)\s*=\s*(?!=)(?:(["'])([^"'\r\n]{8,})\2|([^\s#;,$"'()[\]{}]{8,}))/i;
+  /^\s*(?:export\s+)?([a-z0-9_]*(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|api[_-]?token|private[_-]?key|client[_-]?secret|secret[_-]?key)|token)\s*=\s*(?!=)(?:(["'])([^"'\r\n]{6,})\2|([^\s#;,$"'()[\]{}]{6,}))/i;
+
+const CODE_HARDCODED_SECRET_RE =
+  /^\s*(?:export\s+)?(?:(?:const|let|var|final|static|public|private|protected|pub|val|readonly)\s+)*(?:[A-Za-z_][A-Za-z0-9_<>\[\]*&]*\s+)?([A-Za-z0-9_]*(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|api[_-]?token|private[_-]?key|client[_-]?secret|secret[_-]?key))\s*(?::=|=)\s*(["'])([^"'\r\n]{10,})\2/i;
+
+const XML_SECRET_TAG_RE =
+  /<([a-z0-9_.-]*(?:password|passwd|secret|apiKey|accessToken|clientSecret|privateKey|signingKey))>([^<\r\n]{6,})<\/\1>/i;
 
 function isLocaleFilePath(relPath) {
   const low = String(relPath || "").replace(/\\/g, "/").toLowerCase();
@@ -121,11 +177,40 @@ function isBenignConfigValue(keyName, val) {
   const lowVal = val.toLowerCase();
   const lowKey = String(keyName || "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const cleanVal = lowVal.replace(/[^a-z0-9]/g, "");
+  if (BENIGN_KEY_SUFFIX_RE.test(String(keyName || ""))) return true;
   if (NON_SECRET_LITERALS.has(lowVal)) return true;
   if (lowKey && cleanVal === lowKey) return true;
   if (PLACEHOLDER_RE.test(val)) return true;
+  if (UI_LABEL_PHRASE_RE.test(val)) return true;
   if (val.startsWith("$") || val.startsWith("env.")) return true;
   return false;
+}
+
+export function assertSafeWorkspaceRoot(canonRoot) {
+  if (process.env.NANOVEC_ALLOW_HOME_ROOT === "1") {
+    return;
+  }
+  const norm = process.platform === "win32" ? canonRoot.toLowerCase() : canonRoot;
+  const fsRoot = path.parse(canonRoot).root;
+  const normFsRoot = process.platform === "win32" ? fsRoot.toLowerCase() : fsRoot;
+  if (norm === normFsRoot) {
+    throw new Error(
+      `Refusing to scan filesystem root '${canonRoot}'. Pass --root <project-dir> pointing to a repository.`
+    );
+  }
+  try {
+    const homeCanon = fs.realpathSync(os.homedir());
+    const normHome = process.platform === "win32" ? homeCanon.toLowerCase() : homeCanon;
+    if (norm === normHome) {
+      throw new Error(
+        `Refusing to scan user home directory '${canonRoot}'. Pass --root <project-dir> pointing to a repository (or set NANOVEC_ALLOW_HOME_ROOT=1 to override).`
+      );
+    }
+  } catch (err) {
+    if (String(err?.message || "").startsWith("Refusing to scan")) {
+      throw err;
+    }
+  }
 }
 
 export function computeWorkspaceId(canonRoot) {
@@ -136,12 +221,14 @@ export function computeWorkspaceId(canonRoot) {
 export function isBlockedSecretPath(relPath) {
   const low = relPath.replace(/\\/g, "/").toLowerCase();
   const base = low.split("/").pop() || low;
+  const ext = path.extname(base).toLowerCase();
   if (low === ".kube/config" || low.endsWith("/.kube/config")) {
     return true;
   }
   if (
     base === ".env" ||
     base.startsWith(".env.") ||
+    base === ".envrc" ||
     base === ".npmrc" ||
     base === ".netrc" ||
     base === ".pypirc" ||
@@ -171,7 +258,9 @@ export function isBlockedSecretPath(relPath) {
   ) {
     return true;
   }
-  if (base.includes("secret") || base.includes("credential")) {
+  // Only block generic *secret*/*credential* filenames on non-code config/data files so normal source files
+  // like src/auth/credentials.ts or pkg/secret_manager.go are not falsely excluded (their contents are still scanned).
+  if (!CODE_SOURCE_EXTS.has(ext) && (base.includes("secret") || base.includes("credential"))) {
     return true;
   }
   return false;
@@ -234,8 +323,8 @@ export function detectSecretContent(text, relPath = "") {
       const m = CONFIG_SECRET_LINE_RE.exec(line);
       if (m) {
         const keyName = m[1];
-        const val = m[2].trim();
-        if (val.length >= 8 && !isBenignConfigValue(keyName, val)) {
+        const val = (m[3] !== undefined ? m[3] : m[4] || "").trim();
+        if (val.length >= 6 && !isBenignConfigValue(keyName, val)) {
           return "config_secret_assignment";
         }
       }
@@ -253,12 +342,40 @@ export function detectSecretContent(text, relPath = "") {
         const quotedVal = m[3];
         const unquotedVal = m[4];
         // For non-shell scripts (.py/.rb/.php), require quoted string literal so code expressions aren't falsely flagged
-        if (quotedVal === undefined && ![".sh", ".bash", ".zsh"].includes(ext)) {
+        if (quotedVal === undefined && ![".sh", ".bash", ".zsh", ".envrc"].includes(ext)) {
           continue;
         }
         const val = (quotedVal !== undefined ? quotedVal : unquotedVal || "").trim();
-        if (val.length >= 8 && !/\s/.test(val) && !isBenignConfigValue(keyName, val)) {
+        if (val.length >= 6 && !isBenignConfigValue(keyName, val)) {
           return "script_secret_assignment";
+        }
+      }
+    }
+  } else if (CODE_HARDCODED_SECRET_EXTS.has(ext)) {
+    // Hardcoded quoted secret constants in TS/JS/Go/Rust/Java/C#/Kotlin/Swift
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) {
+        continue;
+      }
+      const m = CODE_HARDCODED_SECRET_RE.exec(line);
+      if (m) {
+        const keyName = m[1];
+        const val = m[3].trim();
+        if (val.length >= 10 && !/\s/.test(val) && !isBenignConfigValue(keyName, val)) {
+          return "code_hardcoded_secret";
+        }
+      }
+    }
+  } else if (XML_CONFIG_EXTS.has(ext)) {
+    // XML configs (Maven settings.xml, web.config, NuGet.Config)
+    for (const line of lines) {
+      const m = XML_SECRET_TAG_RE.exec(line);
+      if (m) {
+        const keyName = m[1];
+        const val = m[2].trim();
+        if (val.length >= 6 && !isBenignConfigValue(keyName, val)) {
+          return "xml_secret_tag";
         }
       }
     }
@@ -391,6 +508,7 @@ function evaluateIgnoreLayers(relPath, isDir, layers) {
 
 export function scanWorkspace(rootDir) {
   const canonRoot = fs.realpathSync(rootDir);
+  assertSafeWorkspaceRoot(canonRoot);
   const workspaceId = computeWorkspaceId(canonRoot);
   const manifest = Object.create(null);
   const files = new Map();

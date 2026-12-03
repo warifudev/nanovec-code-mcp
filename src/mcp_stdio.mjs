@@ -3,7 +3,7 @@ import path from "node:path";
 import { CloudClient } from "./cloud_client.mjs";
 import { localCodeCheck, localReadRange } from "./local_tools.mjs";
 
-export const CLIENT_VERSION = "0.9.5";
+export const CLIENT_VERSION = "0.9.6";
 const MCP_PROTOCOL_VERSION = "2024-11-05";
 
 export const CORE_TOOL_NAMES = new Set([
@@ -258,8 +258,12 @@ export function cloudToolDefinitions(profile = "core") {
 }
 
 export class McpSession {
-  constructor({ defaultRoot, apiUrl, apiKey, profile = "core" }) {
-    this.activeRoot = fs.realpathSync(defaultRoot || process.cwd());
+  constructor({ defaultRoot, apiUrl, apiKey, profile = "core", allowExternalRoots = false }) {
+    this.baseRoot = fs.realpathSync(defaultRoot || process.cwd());
+    this.activeRoot = this.baseRoot;
+    this.allowExternalRoots = Boolean(
+      allowExternalRoots || process.env.NANOVEC_ALLOW_EXTERNAL_ROOTS === "1"
+    );
     this.profile = normalizeProfile(profile);
     this.cloud = new CloudClient({ apiUrl, apiKey });
   }
@@ -269,7 +273,22 @@ export class McpSession {
     if (!reqRoot) {
       return this.activeRoot;
     }
-    return fs.realpathSync(path.resolve(this.activeRoot, reqRoot));
+    if (reqRoot.includes("\0")) {
+      throw new Error("invalid root: contains NUL byte");
+    }
+    const candidate = path.isAbsolute(reqRoot)
+      ? reqRoot
+      : path.resolve(this.activeRoot, reqRoot);
+    const resolved = fs.realpathSync(candidate);
+    if (!this.allowExternalRoots) {
+      const rel = path.relative(this.baseRoot, resolved);
+      if (rel.startsWith("..") || path.isAbsolute(rel)) {
+        throw new Error(
+          `Access denied: requested root '${reqRoot}' escapes configured workspace boundary '${this.baseRoot}'.`
+        );
+      }
+    }
+    return resolved;
   }
 
   async handleRequest(req) {
@@ -491,10 +510,26 @@ export function serveStdio(session, stdin = process.stdin, stdout = process.stdo
       return;
     }
 
-    queue = queue.then(async () => {
-      const resp = await session.handleRequest(req);
-      writeResponse(stdout, resp, useContentLength);
-    });
+    queue = queue
+      .then(async () => {
+        const resp = await session.handleRequest(req);
+        writeResponse(stdout, resp, useContentLength);
+      })
+      .catch((err) => {
+        try {
+          writeResponse(
+            stdout,
+            {
+              jsonrpc: "2.0",
+              id: req.id ?? null,
+              error: { code: -32603, message: `internal error: ${err?.message || String(err)}` },
+            },
+            useContentLength
+          );
+        } catch {
+          // Ignore broken pipe on stdout close
+        }
+      });
   };
 
   return new Promise((resolve) => {

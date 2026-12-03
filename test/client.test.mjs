@@ -11,9 +11,10 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 import { localReadRange } from "../src/local_tools.mjs";
-import { cloudToolDefinitions } from "../src/mcp_stdio.mjs";
+import { cloudToolDefinitions, McpSession } from "../src/mcp_stdio.mjs";
 import { initAgentRules, RULE_END_MARKER, RULE_START_MARKER } from "../src/rules_init.mjs";
-import { detectSecretContent, scanWorkspace } from "../src/scanner.mjs";
+import { assertSafeWorkspaceRoot, detectSecretContent, scanWorkspace } from "../src/scanner.mjs";
+import { runSetupWizard } from "../src/setup_wizard.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BIN_PATH = path.resolve(__dirname, "../bin/nanovec-mcp.mjs");
@@ -337,7 +338,7 @@ test("MCP stdio client defaults to core (4 tools), supports 410 resync, local to
 
     await waitForCount(5);
 
-    assert.equal(responses[0].result.serverInfo.version, "0.9.5");
+    assert.equal(responses[0].result.serverInfo.version, "0.9.6");
     assert.equal(responses[1].result.tools.length, 4);
 
     const searchPayload = JSON.parse(responses[2].result.content[0].text);
@@ -401,7 +402,7 @@ test("setup wizard pins version, stores key outside repo in 0600 credentials.jso
     );
     const dryJson = JSON.parse(dryOut);
     assert.equal(dryJson.mode, "guest_trial");
-    assert.equal(dryJson.packageSpec, "nanovec-mcp@0.9.5");
+    assert.equal(dryJson.packageSpec, "nanovec-mcp@0.9.6");
     assert.equal(dryJson.configs[0].status, "would_update");
     assert.ok(!fs.existsSync(path.join(tmp, "AGENTS.md")));
 
@@ -418,7 +419,7 @@ test("setup wizard pins version, stores key outside repo in 0600 credentials.jso
     const mcpDoc = JSON.parse(fs.readFileSync(path.join(tmp, ".mcp.json"), "utf8"));
     assert.deepEqual(mcpDoc.mcpServers.other, { command: "echo", args: ["ok"] });
     assert.equal(mcpDoc.mcpServers["nanovec-code"].command, "npx");
-    assert.equal(mcpDoc.mcpServers["nanovec-code"].args[1], "nanovec-mcp@0.9.5");
+    assert.equal(mcpDoc.mcpServers["nanovec-code"].args[1], "nanovec-mcp@0.9.6");
     assert.equal(mcpDoc.mcpServers["nanovec-code"].env, undefined);
     assert.ok(fs.readFileSync(path.join(tmp, "AGENTS.md"), "utf8").includes("nanovec-code:start"));
 
@@ -515,6 +516,128 @@ test("keyless guest client persists 128-bit X-Nanovec-Guest-Id header for cross-
     assert.equal(seenHeaders[0], seenHeaders[1], "guest_id must persist across calls");
   } finally {
     mockServer.close();
+    fs.rmSync(cfgDir, { recursive: true, force: true });
+  }
+});
+
+test("H-1: McpSession blocks external args.root escape and localReadRange blocks secrets", async () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "nanovec_boundary_"));
+  const repoA = path.join(parent, "repo_a");
+  const repoB = path.join(parent, "repo_b");
+  fs.mkdirSync(path.join(repoA, "src"), { recursive: true });
+  fs.mkdirSync(repoB, { recursive: true });
+  try {
+    fs.writeFileSync(path.join(repoA, "src", "safe.ts"), "export const ok = 1;\n");
+    fs.writeFileSync(path.join(repoA, ".env"), "DATABASE_URL=postgres://user:pass@host/db\n");
+    fs.writeFileSync(path.join(repoA, "router.cfg"), "administrator password SuperSecret99\n");
+    fs.writeFileSync(path.join(repoB, "other.ts"), "export const secret = 42;\n");
+
+    const session = new McpSession({ defaultRoot: repoA, apiUrl: "http://127.0.0.1:1", apiKey: "nv_live_dummy" });
+
+    // 1. Escaping via args.root to sibling repoB MUST fail
+    const escResp = await session.handleRequest({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "code_read_range",
+        arguments: { root: repoB, path: "other.ts", start_line: 1, end_line: 1 },
+      },
+    });
+    assert.equal(escResp.result.isError, true);
+    assert.match(escResp.result.content[0].text, /escapes configured workspace boundary/i);
+
+    // 2. Reading .env or secret-containing file via code_read_range MUST fail
+    assert.throws(() => localReadRange(repoA, { path: ".env" }), /Access denied.*secret path/i);
+    assert.throws(() => localReadRange(repoA, { path: "router.cfg" }), /Access denied.*secret content/i);
+
+    // 3. Normal file inside repoA succeeds
+    const okRead = localReadRange(repoA, { path: "src/safe.ts", start_line: 1, end_line: 1 });
+    assert.equal(okRead.content, "1: export const ok = 1;");
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("M-1 & M-2: scanner blocks passphrases, Yamaha/Cisco CLI, hardcoded TS/XML/JWT while allowing credentials.ts & secret_manager.go; refuses $HOME", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nanovec_m1_m2_"));
+  const cfgDir = fs.mkdtempSync(path.join(os.tmpdir(), "nanovec_ag_cfg_"));
+  try {
+    // 1. New secret bypasses closed
+    fs.writeFileSync(path.join(tmp, "passphrase.json"), '{\n  "password": "correct horse battery staple"\n}\n');
+    fs.writeFileSync(path.join(tmp, "short.ini"), "redis_password = abc123\n");
+    fs.writeFileSync(path.join(tmp, "rtx.txt"), "administrator password RtxAdmin2026\n");
+    fs.writeFileSync(path.join(tmp, "rtx_vpn.cfg"), "ipsec ike pre-shared-key 1 text YamahaPsk99\n");
+    fs.writeFileSync(path.join(tmp, "cisco_aaa.cfg"), "radius-server host 10.0.0.1 key RadiusSecret88\n");
+    fs.writeFileSync(path.join(tmp, "hardcoded.ts"), 'export const JWT_SECRET = "9f8e7d6c5b4a39281726";\n');
+    fs.writeFileSync(path.join(tmp, "settings.xml"), "<server><password>MavenProdPass99</password></server>\n");
+    fs.writeFileSync(
+      path.join(tmp, "token_dump.txt"),
+      "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U\n"
+    );
+    fs.writeFileSync(path.join(tmp, "npm_leak.txt"), "npm_1234567890abcdef1234567890abcdef1234\n");
+
+    // 2. Normal code files with "credential" / "secret" in filename MUST NOT be falsely blocked
+    fs.mkdirSync(path.join(tmp, "src"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "src", "credentials.ts"), "export function loadCreds() { return process.env.API_KEY; }\n");
+    fs.writeFileSync(path.join(tmp, "src", "secret_manager.go"), "package auth\nfunc GetSecret(name string) string { return name }\n");
+    fs.writeFileSync(path.join(tmp, "ui_form.yml"), 'password_label: "Enter your password"\npassword_hint: "At least 8 characters"\n');
+
+    const res = scanWorkspace(tmp);
+    for (const bad of [
+      "passphrase.json",
+      "short.ini",
+      "rtx.txt",
+      "rtx_vpn.cfg",
+      "cisco_aaa.cfg",
+      "hardcoded.ts",
+      "settings.xml",
+      "token_dump.txt",
+      "npm_leak.txt",
+    ]) {
+      assert.ok(!res.files.has(bad), `Expected secret file to be blocked: ${bad}`);
+    }
+    for (const ok of ["src/credentials.ts", "src/secret_manager.go", "ui_form.yml"]) {
+      assert.ok(res.files.has(ok), `Expected benign file NOT to be falsely excluded: ${ok}`);
+    }
+
+    // 3. Home directory & filesystem root guard
+    assert.throws(() => assertSafeWorkspaceRoot(fs.realpathSync(os.homedir())), /Refusing to scan user home directory/i);
+
+    // 4. --client antigravity writes real Antigravity mcp_config.json with absolute repo root
+    const agMcpPath = path.join(cfgDir, "mcp_config.json");
+    const wiz = runSetupWizard(tmp, {
+      client: "antigravity",
+      configDir: cfgDir,
+      antigravityConfigPath: agMcpPath,
+    });
+    assert.equal(wiz.configs[0].path, agMcpPath);
+    const agDoc = JSON.parse(fs.readFileSync(agMcpPath, "utf8"));
+    assert.equal(agDoc.mcpServers["nanovec-code"].args[1], "nanovec-mcp@0.9.6");
+    assert.equal(agDoc.mcpServers["nanovec-code"].args[3], fs.realpathSync(tmp));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(cfgDir, { recursive: true, force: true });
+  }
+});
+
+test("M-5: setup --key-stdin stores API key without passing it in CLI argv", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nanovec_stdin_key_"));
+  const cfgDir = fs.mkdtempSync(path.join(os.tmpdir(), "nanovec_stdin_cfg_"));
+  try {
+    const env = { ...process.env, NANOVEC_CONFIG_DIR: cfgDir };
+    delete env.NANOVEC_API_KEY;
+    const out = execFileSync(
+      process.execPath,
+      [BIN_PATH, "setup", "--root", tmp, "--key-stdin", "--json"],
+      { input: "nv_live_stdin_secret_99887766\n", encoding: "utf8", env }
+    );
+    const parsed = JSON.parse(out);
+    assert.equal(parsed.mode, "api_key");
+    const cred = JSON.parse(fs.readFileSync(path.join(cfgDir, "credentials.json"), "utf8"));
+    assert.equal(cred.apiKey, "nv_live_stdin_secret_99887766");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
     fs.rmSync(cfgDir, { recursive: true, force: true });
   }
 });

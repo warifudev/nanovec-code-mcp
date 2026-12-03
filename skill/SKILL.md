@@ -11,13 +11,17 @@ Use this workflow whenever the `nanovec-code` MCP server (`nanovec-mcp`) is conn
 
 1. Run 1-command setup inside your repo (works immediately with **100 free calls/month guest trial**, no signup required; preview with `--dry-run`):
    ```bash
-   npx -y nanovec-mcp@latest setup
+   npx -y nanovec-mcp@0.9.6 setup
    ```
+   *(For Antigravity, pass `--client antigravity`.)*
 2. Optionally inspect every file that would be synced locally (0 network calls):
    ```bash
-   npx -y nanovec-mcp@latest --dry-run --root .
+   npx -y nanovec-mcp@0.9.6 --dry-run --root .
    ```
-3. When ready to expand from 100 to **3,000 FREE calls/month** (1-click GitHub/Google, no card), grab a key at **https://nanovec.dev/#pricing** and run `npx -y nanovec-mcp@latest setup --key nv_live_...`.
+3. When ready to expand from 100 to **3,000 FREE calls/month** (1-click GitHub/Google, no card), grab a key at **https://nanovec.dev/#pricing** and store it without shell-history exposure:
+   ```bash
+   printf '%s\n' "nv_live_YOUR_API_KEY" | npx -y nanovec-mcp@0.9.6 setup --key-stdin
+   ```
 
 ## Recommended Workflow
 
@@ -26,11 +30,12 @@ Use this workflow whenever the `nanovec-code` MCP server (`nanovec-mcp`) is conn
 2. **Use `code_search` for conceptual or JP/EN lookups**:
    - Start with `code_search(query=..., include_text=true, top_k=4)` to fetch focused code snippets and exact line pointers in a single turn.
 3. **Read extra lines locally (0 cloud quota)**:
-   - Do NOT re-read lines already returned by `code_search`. When surrounding context is needed, call `code_read_range(path=..., start_line=..., end_line=...)` (executes 100% locally).
+   - Do NOT re-read lines already returned by `code_search`. When surrounding context is needed, call `code_read_range(path=..., start_line=..., end_line=...)` (executes 100% locally with secret filtering enabled).
 4. **Use native grep freely for exact 1-word literals**:
    - Simple 1-word exact checks in a known file stay on native `grep` / `rg` (zero MCP schema overhead).
 
 ## Security Boundaries
 
-- Client-side path + content + network-device CLI secret scanning (`kubeconfig`, `*.tfstate*`, Cisco/IX CLI syntax, scripts/configs), nested `.gitignore`, and `.nanovecignore` block secrets locally before upload.
-- `setup --key` saves API keys strictly outside git repositories in `~/.nanovec/credentials.json` (`0600`) and pins the MCP client version (`nanovec-mcp@0.9.5`). Never commit API keys into git-tracked files or prompt logs.
+- Client-side path + content + network-device CLI secret scanning (`kubeconfig`, `*.tfstate*`, Cisco/NEC IX/Yamaha RTX CLI syntax, passphrases, scripts/configs/XML/JWT), nested `.gitignore`, and `.nanovecignore` block secrets locally before upload.
+- MCP tool calls enforce the configured `--root` boundary (blocking cross-directory escapes) and `code_read_range` enforces the same local secret filters.
+- `setup` saves API keys strictly outside git repositories in `~/.nanovec/credentials.json` (`0600`) and pins the MCP client version (`nanovec-mcp@0.9.6`). Never commit API keys into git-tracked files or prompt logs.

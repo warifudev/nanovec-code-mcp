@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { detectSecretContent, isBlockedSecretPath } from "./scanner.mjs";
 
 const MAX_READ_RANGE_BYTES = 16 * 1024 * 1024;
 const MAX_READ_RANGE_LINES = 250;
@@ -29,6 +30,11 @@ export function localReadRange(rootDir, args = {}) {
     throw new Error("missing required argument: path");
   }
   const abs = resolveSafeLocalPath(rootDir, relPath);
+  const canonRoot = fs.realpathSync(rootDir);
+  const normRel = path.relative(canonRoot, abs).replace(/\\/g, "/");
+  if (isBlockedSecretPath(normRel)) {
+    throw new Error(`Access denied: '${relPath}' is blocked by local secret path protection.`);
+  }
   const st = fs.statSync(abs);
   if (!st.isFile()) {
     throw new Error(`not a regular file: ${relPath}`);
@@ -39,6 +45,12 @@ export function localReadRange(rootDir, args = {}) {
     );
   }
   const raw = fs.readFileSync(abs, "utf8");
+  const secretReason = detectSecretContent(raw, normRel);
+  if (secretReason) {
+    throw new Error(
+      `Access denied: '${relPath}' contains detected secret content (${secretReason}) and cannot be read.`
+    );
+  }
   const lines = raw.length === 0 ? [] : raw.split(/\r?\n/);
   // Trim single trailing empty line if file ended with newline to match Rust .lines()
   if (lines.length > 0 && raw.endsWith("\n") && lines[lines.length - 1] === "") {

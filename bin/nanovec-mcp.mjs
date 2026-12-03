@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import fs from "node:fs";
 import { CloudClient, DEFAULT_API_URL } from "../src/cloud_client.mjs";
 import { resolveApiKey } from "../src/credentials.mjs";
 import { CLIENT_VERSION, McpSession, normalizeProfile, serveStdio } from "../src/mcp_stdio.mjs";
@@ -12,24 +13,26 @@ function printHelp() {
       `nanovec-mcp v${CLIENT_VERSION} — Zero-dependency MCP client for NanoVec Code Cloud`,
       "",
       "Usage:",
-      "  nanovec-mcp setup [--root DIR] [--client auto|claude|cursor|opencode|codex|antigravity] [--key KEY] [--floating] [--dry-run]",
-      "  nanovec-mcp [--root DIR] [--profile core|full] [--api-url URL] [--api-key KEY]",
+      "  nanovec-mcp setup [--root DIR] [--client auto|claude|cursor|opencode|codex|antigravity] [--key KEY | --key-stdin] [--floating] [--dry-run]",
+      "  nanovec-mcp [--root DIR] [--profile core|full] [--api-url URL] [--api-key KEY] [--allow-external-roots]",
       "  nanovec-mcp --dry-run [--root DIR] [--json]",
       "  nanovec-mcp init-rules [--root DIR] [--target auto|agents|claude|cursor|all] [--dry-run]",
       "  nanovec-mcp stats [--api-url URL] [--api-key KEY] [--json]",
       "",
       "Options:",
-      "  --root DIR        Workspace root directory (default: current directory or NANOVEC_ROOT)",
-      "  --client NAME     For setup: auto (default), claude, cursor, opencode, codex, or antigravity",
-      "  --profile NAME    Tool schema profile: core (4 tools, default) or full (16 tools)",
-      "  --floating        For setup: write nanovec-mcp@latest instead of pinning current version",
-      "  --dry-run         Preview actions/files with 0 writes and 0 network calls",
-      "  --target TARGET   For init-rules: auto (default), agents, claude, cursor, or all",
-      "  --api-url URL     Cloud endpoint URL (default: NANOVEC_API_URL or built-in endpoint)",
-      "  --api-key, --key  NanoVec API key (saved to ~/.nanovec/credentials.json; never written to repo)",
-      "  --json            Output JSON for setup, --dry-run, or stats",
-      "  -v, --version     Show client version",
-      "  -h, --help        Show this help",
+      "  --root DIR              Workspace root directory (default: current directory or NANOVEC_ROOT)",
+      "  --client NAME           For setup: auto (default), claude, cursor, opencode, codex, or antigravity",
+      "  --profile NAME          Tool schema profile: core (4 tools, default) or full (16 tools)",
+      "  --floating              For setup: write nanovec-mcp@latest instead of pinning current version",
+      "  --key-stdin             For setup: read API key from stdin (avoids shell history exposure)",
+      "  --allow-external-roots  Allow tool arguments.root outside the configured --root boundary",
+      "  --dry-run               Preview actions/files with 0 writes and 0 network calls",
+      "  --target TARGET         For init-rules: auto (default), agents, claude, cursor, or all",
+      "  --api-url URL           Cloud endpoint URL (default: NANOVEC_API_URL or built-in endpoint)",
+      "  --api-key, --key        NanoVec API key (saved to ~/.nanovec/credentials.json; never written to repo)",
+      "  --json                  Output JSON for setup, --dry-run, or stats",
+      "  -v, --version           Show client version",
+      "  -h, --help              Show this help",
       "",
       `Default API URL: ${DEFAULT_API_URL}`,
     ].join("\n") + "\n"
@@ -47,9 +50,11 @@ function parseArgs(argv) {
   let root = process.env.NANOVEC_ROOT || process.cwd();
   let apiUrl = process.env.NANOVEC_API_URL || DEFAULT_API_URL;
   let explicitKey = "";
+  let keyStdin = false;
   let profile = process.env.NANOVEC_PROFILE || "core";
   let client = "auto";
   let floating = false;
+  let allowExternalRoots = false;
   let dryRun = false;
   let jsonOut = false;
   let target = "auto";
@@ -64,6 +69,8 @@ function parseArgs(argv) {
       apiUrl = argv[++i];
     } else if ((a === "--api-key" || a === "--key") && argv[i + 1]) {
       explicitKey = argv[++i];
+    } else if (a === "--key-stdin") {
+      keyStdin = true;
     } else if (a === "--profile" && argv[i + 1]) {
       profile = argv[++i];
     } else if (a === "--client" && argv[i + 1]) {
@@ -72,6 +79,8 @@ function parseArgs(argv) {
       target = argv[++i];
     } else if (a === "--floating") {
       floating = true;
+    } else if (a === "--allow-external-roots") {
+      allowExternalRoots = true;
     } else if (a === "--dry-run") {
       dryRun = true;
     } else if (a === "--json") {
@@ -80,6 +89,14 @@ function parseArgs(argv) {
       showVersion = true;
     } else if (a === "--help" || a === "-h") {
       showHelp = true;
+    }
+  }
+
+  if (keyStdin && !explicitKey) {
+    try {
+      explicitKey = fs.readFileSync(0, "utf8").trim();
+    } catch {
+      explicitKey = "";
     }
   }
 
@@ -94,6 +111,7 @@ function parseArgs(argv) {
     profile: normalizeProfile(profile),
     client,
     floating,
+    allowExternalRoots,
     dryRun,
     jsonOut,
     target,
@@ -268,6 +286,7 @@ const session = new McpSession({
   apiUrl: opts.apiUrl,
   apiKey: opts.apiKey,
   profile: opts.profile,
+  allowExternalRoots: opts.allowExternalRoots,
 });
 
 process.stderr.write(

@@ -4,14 +4,16 @@ import { scanWorkspace } from "./scanner.mjs";
 
 const SYNC_DEBOUNCE_MS = 2000;
 const MAX_BATCH_BYTES = 6 * 1024 * 1024;
+const DEFAULT_FETCH_TIMEOUT_MS = 25_000;
 
 export const DEFAULT_API_URL = "https://nanovec.dev";
 
 export class CloudClient {
-  constructor({ apiUrl, apiKey, guestId = "" }) {
+  constructor({ apiUrl, apiKey, guestId = "", timeoutMs = DEFAULT_FETCH_TIMEOUT_MS }) {
     this.apiUrl = String(apiUrl || DEFAULT_API_URL).replace(/\/+$/, "");
     this.apiKey = String(apiKey || "").trim();
     this.guestId = this.apiKey ? "" : (String(guestId || "").trim() || getOrCreateGuestId());
+    this.timeoutMs = Math.max(1000, Number(timeoutMs) || DEFAULT_FETCH_TIMEOUT_MS);
     this.lastSyncedAt = new Map();
     this.syncedRoots = new Map();
   }
@@ -26,11 +28,20 @@ export class CloudClient {
     if (body !== null) {
       headers["Content-Type"] = "application/json";
     }
-    const resp = await fetch(`${this.apiUrl}${endpoint}`, {
-      method,
-      headers,
-      body: body !== null ? JSON.stringify(body) : undefined,
-    });
+    let resp;
+    try {
+      resp = await fetch(`${this.apiUrl}${endpoint}`, {
+        method,
+        headers,
+        body: body !== null ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch (err) {
+      if (err?.name === "TimeoutError" || err?.name === "AbortError") {
+        throw new Error(`request to ${endpoint} timed out after ${this.timeoutMs}ms`);
+      }
+      throw err;
+    }
     const text = await resp.text();
     let json;
     try {
