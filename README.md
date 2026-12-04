@@ -1,4 +1,4 @@
-# `nanovec-mcp`
+# NanoVec MCP (`nanovec-mcp`)
 
 **Cut AI coding search tokens by up to 82% for Claude Code, Antigravity, Cursor, Codex & OpenCode** — 1-call edit-impact analysis (`code_impact`), dependency tracing (`call_graph`), and multilingual code search (`code_search`) across **13 programming languages**, with zero Docker, zero GPU, and zero npm dependencies.
 
@@ -46,7 +46,7 @@
   - **Content scanner** inspects file text locally (with whole-file prefilters + `mtime/size` `statCache` for fast repeat scans) and blocks private key headers (PEM / PGP / PuTTY), AWS/GitHub/Stripe/Slack/OpenAI/Anthropic/Google/npm/PyPI/HuggingFace/SendGrid/Age/Azure/JWT/GCP service-account/NanoVec keys, DB & HTTP basic-auth URLs (`https://user:pass@`), ODBC/JDBC `Password=` connection strings, **network device CLI credentials** (Cisco IOS / NEC IX / Yamaha RTX / Juniper / VyOS `password plain`, `administrator password`, `pp auth username`, `ipsec ike pre-shared-key`, `snmp-server community|host|user`, `ntp authentication-key`, `enable secret`, `crypto isakmp key`, `radius/tacacs-server key`, `neighbor ... password`, OSPF/HSRP/`key-string`, `line vty` plain passwords regardless of CR/LF endings), XML `<password>` tags, quoted passphrases, and secret assignments or object/dict literals in configs (`.cfg`/`.conf`/`.cnf`/`.ini`/`.yaml`/`.toml`/`.json`/`.properties`/`.hcl`/`.tf`), scripts, and source code (with strict ISO 639-1 locale protection so `db.yml`/`pg.json` are never skipped).
   - Respects `.git/info/exclude`, **nested `.gitignore`** (`**/`, `[ab]`), and **`.nanovecignore`**, and reports non-UTF-8 files separately in `--dry-run`.
   - **Out-of-repo credential storage & version pinning**: `setup` pins the installed client version by default (or `@latest` with `--floating`) and stores keys strictly in `~/.nanovec/credentials.json` (`0600`).
-- **Zero-Disk Cloud RAM Server & Per-Client Guest Isolation**: Source files never touch server SSD (`0 B` persisted). In-memory indexes wipe automatically after 60 minutes of inactivity. Guest mode enforces fail-closed per-client `X-Nanovec-Guest-Id` isolation even behind shared corporate NAT.
+- **Zero-Disk RAM Server & Per-Client Guest Isolation**: Source files never touch server SSD (`0 B` persisted). In-memory indexes wipe automatically after 60 minutes of inactivity. Guest mode enforces fail-closed per-client `X-Nanovec-Guest-Id` isolation even behind shared corporate NAT.
 - **Hybrid Local Execution (0 Cloud Quota)**: `code_read_range` and `code_check` run 100% locally.
 
 ---
