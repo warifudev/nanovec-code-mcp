@@ -20,7 +20,7 @@ export const NANOVEC_RULE_BODY = [
 
 const CURSOR_MDC_FRONTMATTER = [
   "---",
-  "description: Use nanovec-code MCP for pre-edit impact analysis, call graphs, and conceptual JP/EN code search",
+  "description: Use nanovec-code MCP for pre-edit impact analysis, call graphs, and multilingual code search across 13 programming languages",
   "alwaysApply: true",
   "---",
   "",
