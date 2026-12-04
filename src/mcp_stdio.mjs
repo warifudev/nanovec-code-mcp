@@ -76,7 +76,7 @@ export function cloudToolDefinitions(profile = "core") {
     },
     {
       name: "code_search",
-      description: "Fast JP/EN codebase search returning symbol locations and line ranges. Set include_text:true, top_k:4 for 1-call context.",
+      description: "Fast multilingual (EN/JA/ZH/KO & more) codebase search across 13 programming languages returning symbol locations and line ranges. Set include_text:true, top_k:4 for 1-call context.",
       inputSchema: {
         type: "object",
         required: ["query"],
@@ -183,7 +183,7 @@ export function cloudToolDefinitions(profile = "core") {
     },
     {
       name: "code_audit",
-      description: "Parallel static audit for Go, Rust, and TypeScript/JS bug, concurrency, and safety patterns.",
+      description: "Parallel static audit for Go, Rust, TypeScript/JS, Python, C, and C# bug, concurrency, and safety patterns.",
       inputSchema: {
         type: "object",
         properties: {
