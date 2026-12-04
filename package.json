@@ -1,7 +1,7 @@
 {
   "name": "nanovec-mcp",
-  "version": "0.9.7",
-  "description": "Zero-dependency MCP client for NanoVec Code Cloud — 1-call edit-impact analysis, call graphs & JP/EN code search (-82% net search tokens, 4-tool core, 100 free guest calls/mo)",
+  "version": "0.9.8",
+  "description": "Zero-dependency MCP client for NanoVec Code Cloud — 13 programming languages & multilingual code search, call graphs, and 1-call edit-impact analysis (-82% net search tokens, 4-tool core, 100 free guest calls/mo)",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -35,6 +35,13 @@
     "code-search",
     "impact-analysis",
     "call-graph",
+    "multilingual",
+    "python",
+    "typescript",
+    "golang",
+    "rust",
+    "java",
+    "csharp",
     "antigravity",
     "claude-code",
     "cursor",
