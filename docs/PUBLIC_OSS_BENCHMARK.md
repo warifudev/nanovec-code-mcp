@@ -1,6 +1,7 @@
 # Public OSS Fair Benchmark Report — NanoVec Cloud (`v0.9.1`)
 
 > Measured on **2026-12-02T13:48:19.713Z** across **3 unseen public OSS repositories** (781 scanned text files total) comparing a realistic baseline (**`git grep` + bounded ±20-line range reads**, *not* full-file dumps) against **NanoVec Cloud (`--profile core`, 4 tools)**.
+> Note: While this reproducible benchmark focuses on Go, Rust, and TypeScript, NanoVec Cloud supports **13 programming languages** (`Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, `Swift`) and **multilingual natural-language queries** (`EN`, `JA`, `ZH`, `KO`, and European languages).
 
 ## 1. Methodology & Honesty Rules
 
@@ -51,11 +52,11 @@ For exact 1-word known-declaration lookups, native `git grep` + bounded read has
 
 1. **Use plain `grep` for exact 1-word known-file lookups**: That is why `--profile core` dropped `code_grep` & `code_symbol`, cutting schema overhead down to **4 tools**.
 2. **Use `code_impact` before editing shared code**: Replacing multi-turn grep + file verification with 1 structured `code_impact` call cuts tokens and tool turns dramatically while listing affected test files automatically.
-3. **Use `code_search` for Japanese / conceptual exploration**: Direct Japanese grep returns `0` hits on English codebases; NanoVec locates the target implementation with focused snippets in 1 call.
+3. **Use `code_search` for multilingual / conceptual exploration**: Non-English grep queries return `0` hits on English codebases; NanoVec locates the target implementation with focused snippets in 1 call.
 
 ## 7. What Can Be Verified Independently (Public Client)
 
-You can independently verify the 4-tool MCP schema size, local `--dry-run` secret filtering & file counts, and live `code_impact` / `code_search` tool responses against the same 3 public OSS repositories using the public `nanovec-mcp@0.9.7` package (works immediately in keyless 100 calls/month guest mode):
+You can independently verify the 4-tool MCP schema size, local `--dry-run` secret filtering & file counts, and live `code_impact` / `code_search` tool responses against the same 3 public OSS repositories using the public `nanovec-mcp` package (works immediately in keyless 100 calls/month guest mode):
 
 ```bash
 # 1. Clone the 3 public OSS repos (pin exact commits above for 1:1 file counts)
@@ -65,16 +66,16 @@ git clone --depth 1 https://github.com/seanmonstar/reqwest.git oss-repos/reqwest
 git clone --depth 1 https://github.com/honojs/hono.git oss-repos/hono
 
 # 2. Verify local secret filtering & pure code size (0 network calls)
-npx -y nanovec-mcp@0.9.7 --dry-run --root ./oss-repos/gin
-npx -y nanovec-mcp@0.9.7 --dry-run --root ./oss-repos/reqwest
-npx -y nanovec-mcp@0.9.7 --dry-run --root ./oss-repos/hono
+npx -y nanovec-mcp@latest --dry-run --root ./oss-repos/gin
+npx -y nanovec-mcp@latest --dry-run --root ./oss-repos/reqwest
+npx -y nanovec-mcp@latest --dry-run --root ./oss-repos/hono
 
 # 3. Measure exact 4-tool MCP schema size via JSON-RPC stdio (0 network calls)
-printf '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n' | npx -y nanovec-mcp@0.9.7 --root ./oss-repos/gin
+printf '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n' | npx -y nanovec-mcp@latest --root ./oss-repos/gin
 
 # 4. Run a live query against https://nanovec.dev (keyless guest mode)
 printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"code_impact","arguments":{"target":"ClientIP"}}}\n' \
-  | npx -y nanovec-mcp@0.9.7 --root ./oss-repos/gin
+  | npx -y nanovec-mcp@latest --root ./oss-repos/gin
 ```
 
 > Transparency note: The commands above verify schema overhead, local scanning, and live NanoVec Cloud responses directly. The comparative `git grep` + ±20-line baseline measurements in Sections 3–5 were produced by an internal evaluation harness not bundled in the npm package, and server-side guarantees (zero-disk RAM storage, 60-minute TTL, guest tenant isolation) run on the hosted backend (`https://nanovec.dev`).
