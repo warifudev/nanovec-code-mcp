@@ -1,7 +1,7 @@
-# Public OSS Fair Benchmark Report — NanoVec Cloud (`v0.9.1`)
+# Public OSS Fair Benchmark Report — NanoVec MCP (`v0.9.1`)
 
-> Measured on **2026-12-02T13:48:19.713Z** across **3 unseen public OSS repositories** (781 scanned text files total) comparing a realistic baseline (**`git grep` + bounded ±20-line range reads**, *not* full-file dumps) against **NanoVec Cloud (`--profile core`, 4 tools)**.
-> Note: While this reproducible benchmark focuses on Go, Rust, and TypeScript, NanoVec Cloud supports **13 programming languages** (`Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, `Swift`) and **multilingual natural-language queries** (`EN`, `JA`, `ZH`, `KO`, and European languages).
+> Measured on **2026-12-02T13:48:19.713Z** across **3 unseen public OSS repositories** (781 scanned text files total) comparing a realistic baseline (**`git grep` + bounded ±20-line range reads**, *not* full-file dumps) against **NanoVec MCP (`--profile core`, 4 tools)**.
+> Note: While this reproducible benchmark focuses on Go, Rust, and TypeScript, NanoVec MCP supports **13 programming languages** (`Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, `Swift`) and **multilingual natural-language queries** (`EN`, `JA`, `ZH`, `KO`, and European languages).
 
 ## 1. Methodology & Honesty Rules
 
@@ -78,4 +78,4 @@ printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"code_imp
   | npx -y nanovec-mcp@latest --root ./oss-repos/gin
 ```
 
-> Transparency note: The commands above verify schema overhead, local scanning, and live NanoVec Cloud responses directly. The comparative `git grep` + ±20-line baseline measurements in Sections 3–5 were produced by an internal evaluation harness not bundled in the npm package, and server-side guarantees (zero-disk RAM storage, 60-minute TTL, guest tenant isolation) run on the hosted backend (`https://nanovec.dev`).
+> Transparency note: The commands above verify schema overhead, local scanning, and live NanoVec MCP responses directly. The comparative `git grep` + ±20-line baseline measurements in Sections 3–5 were produced by an internal evaluation harness not bundled in the npm package, and server-side guarantees (zero-disk RAM storage, 60-minute TTL, guest tenant isolation) run on the hosted backend (`https://nanovec.dev`).
